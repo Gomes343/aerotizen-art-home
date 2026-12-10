@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const LAUNCHER = path.join(__dirname, '../launcher');
-const UPSTREAM = path.join(__dirname, '../../launcher');
+const VENDOR = path.join(__dirname, '../vendor');   // AeroTizen 2.5.0's homewatch.js, kept here
 
 class ClassList {
   constructor(el) { this.el = el; }
@@ -138,7 +138,7 @@ function boot(scripts, opts = {}) {
   for (const k of Object.keys(window)) context[k] = window[k];
 
   function load(file) {
-    const full = file.startsWith('upstream:') ? path.join(UPSTREAM, file.slice(9)) : path.join(LAUNCHER, file);
+    const full = file.startsWith('vendor:') ? path.join(VENDOR, file.slice(7)) : path.join(LAUNCHER, file);
     vm.runInContext(fs.readFileSync(full, 'utf8'), context, { filename: full });
     for (const k of Object.keys(window)) context[k] = window[k];   // what the script just published
   }

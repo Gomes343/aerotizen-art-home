@@ -1,0 +1,11 @@
+.heading {
+  font-family: var(--font-ui, "SamsungOne", "Roboto", Arial, sans-serif);
+  font-size: 21px;
+  font-weight: var(--home-section-heading-weight, 500);
+  letter-spacing: var(--home-section-heading-tracking, 2.5px);
+  line-height: 1.35;
+  text-transform: uppercase;
+  color: var(--home-section-heading-text);
+  text-shadow: var(--home-section-heading-shadow);
+  margin: var(--home-section-heading-margin, 0 0 25px 9px);
+}

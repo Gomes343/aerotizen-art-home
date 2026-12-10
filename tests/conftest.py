@@ -31,10 +31,11 @@ def _read_frame(conn):
 
 
 class FakeTV:
-    """Accepts one connection; answers CNXN, shell:<cmd> from `replies`, and sync: uploads."""
+    """Answers CNXN, shell:<cmd> from `replies`, and sync: uploads."""
 
-    def __init__(self, replies=None):
+    def __init__(self, replies=None, *, allow_reconnect=False):
         self.replies = replies or {}
+        self.allow_reconnect = allow_reconnect
         self.uploads = {}
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
@@ -48,11 +49,15 @@ class FakeTV:
                 sock.close()
 
     def _run(self):
-        try:
-            self.conn, _ = self.server.accept()
-        except OSError:
-            return  # closed before a client connected
-        self._serve(self.conn)
+        while True:
+            try:
+                self.conn, _ = self.server.accept()
+            except OSError:
+                return
+            with self.conn:
+                self._serve(self.conn)
+            if not self.allow_reconnect:
+                return
 
     def _serve(self, conn):
         remote_id = 100
@@ -71,10 +76,9 @@ class FakeTV:
                 remote_id += 1
                 service = payload.rstrip(b"\0").decode()
                 conn.sendall(_frame(sdb.OKAY, remote_id, arg0))
-                if service.startswith("shell:"):
-                    conn.sendall(
-                        _frame(sdb.WRTE, remote_id, arg0, self.replies.get(service[6:], "").encode())
-                    )
+                if service.startswith("shell:") or service == "capability:":
+                    key = service[6:] if service.startswith("shell:") else service
+                    conn.sendall(_frame(sdb.WRTE, remote_id, arg0, self.replies.get(key, "").encode()))
                     conn.sendall(_frame(sdb.CLSE, remote_id, arg0))
                 elif service == "sync:":
                     sync[remote_id] = bytearray()
@@ -106,11 +110,17 @@ class FakeTV:
 def fake_tv():
     made = []
 
-    def make(replies=None):
-        tv = FakeTV(replies)
+    def make(replies=None, *, allow_reconnect=False):
+        tv = FakeTV(replies, allow_reconnect=allow_reconnect)
         made.append(tv)
         return tv
 
     yield make
     for tv in made:
         tv.close()
+
+
+@pytest.fixture(autouse=True)
+def isolated_cli_logs(monkeypatch, tmp_path):
+    """Do not write test command logs into the user profile."""
+    monkeypatch.setenv("AEROTIZEN_LOG_DIR", str(tmp_path / "cli-logs"))

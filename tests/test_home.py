@@ -8,12 +8,13 @@ import re
 import shlex
 import shutil
 import subprocess
-from contextlib import contextmanager
+import zipfile
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
 
-from aerotizen import cli, home, home_control, root, sdk
+from aerotizen import cli, diagnostics, home, home_control, root, sdk
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -98,8 +99,85 @@ def status():
     }
 
 
+@pytest.fixture
+def sdk_home_session(monkeypatch):
+    class Session:
+        banner = "device::UE43U8000FKXXU::0"
+
+        def duid(self):
+            return "test-device"
+
+        def capability(self):
+            return {"cpu_arch": "armv7"}
+
+    document = query()
+    document["uid"] = 901
+    monkeypatch.setattr(home, "load_helper", lambda: {name: b"dll" for name in home.HELPER_FILES})
+    monkeypatch.setattr(
+        sdk,
+        "run",
+        lambda *args: {
+            "exit_code": 0,
+            "stdout": output(document).replace(home.CLEANUP_MARKER, sdk.CLEANUP_MARKER),
+            "staging_cleaned": True,
+        },
+    )
+    return Session()
+
+
+@pytest.mark.parametrize("model_metadata", [{}, {"modelName": ""}, {"modelName": None}, {"modelName": " \t"}])
+def test_cli_backup_uses_sdb_model_when_http_model_is_missing(
+    monkeypatch, tmp_path, capsys, sdk_home_session, model_metadata
+):
+    metadata = {"model": "25_KSUE_UB", "name": "", **model_metadata}
+    original_metadata = copy.deepcopy(metadata)
+    monkeypatch.setattr(cli, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(cli, "require_sdb", lambda host: nullcontext(sdk_home_session))
+    monkeypatch.setattr(cli.remote, "info", lambda host: metadata)
+    monkeypatch.setattr("sys.argv", ["aerotizen", "--tv", "192.0.2.10", "home", "backup", "--json"])
+
+    cli.main()
+
+    result = json.loads(capsys.readouterr().out)
+    baseline = json.loads(Path(result["backup"]["path"]).read_text())
+    assert result["backup"]["created"] and result["backup"]["matches_current"]
+    assert baseline["device"]["model"] == "UE43U8000FKXXU"
+    assert baseline["device"]["platform"] == "25_KSUE_UB"
+    assert baseline["device"]["identity_sha256"] == hashlib.sha256(b"test-device").hexdigest()
+    assert baseline["evidence"]["model_metadata_source"] == "live SDB banner; HTTP model metadata unavailable"
+    assert metadata == original_metadata
+
+
+@pytest.mark.parametrize("source", [None, "identity-bound original backup; HTTP metadata unavailable"])
+def test_read_status_preserves_supplied_model_metadata(sdk_home_session, source):
+    metadata = {"modelName": "TEST-FRAME", "model": "TEST"}
+    if source is not None:
+        metadata["_aerotizen_metadata_source"] = source
+
+    result = home.read_status(sdk_home_session, None, metadata)
+
+    assert result["device"]["model"] == "TEST-FRAME"
+    assert result["evidence"]["model_metadata_source"] == (source or "live HTTP metadata")
+
+
+@pytest.mark.parametrize(
+    "banner",
+    ["", "host::UE43U8000FKXXU::0", "device::::0", "device::UE43U8000FKXXU::0::extra"],
+)
+def test_missing_model_and_invalid_sdb_banner_cannot_become_original(tmp_path, sdk_home_session, banner):
+    sdk_home_session.banner = banner
+    result = home.read_status(sdk_home_session, None, {"modelName": "", "model": "25_KSUE_UB"})
+
+    with pytest.raises(home.HomeError, match="Invalid baseline metadata or device binding"):
+        home.save_backup(result, state_dir=tmp_path)
+
+    assert not (tmp_path / "backups").exists()
+
+
 def test_native_helper_imports_only_getters_and_memory_functions():
-    source = (ROOT / "native/home-query/HomeQuery.cs").read_text()
+    source = (ROOT / "cli/native/home-query/HomeQuery.cs").read_text() + (
+        ROOT / "cli/native/home-common/HomeSettings.cs"
+    ).read_text()
     imports = set(re.findall(r"extern\s+(?:uint|void|IntPtr|int)\s+(\w+)\(", source))
     assert imports == {"getuid", "free", "vconf_get_str", "vconf_get_int", "app_operation_get_current_app"}
 
@@ -107,11 +185,13 @@ def test_native_helper_imports_only_getters_and_memory_functions():
 def test_packaged_helper_matches_current_source_and_loads():
     manifest = json.loads(home.PAYLOAD_PATH.read_text())
     sources = (
-        (ROOT / "native/home-query/HomeQuery.cs").read_bytes()
+        (ROOT / "cli/native/home-query/HomeQuery.cs").read_bytes()
         + b"\0"
-        + (ROOT / "native/home-query/HomeQuery.csproj").read_bytes()
+        + (ROOT / "cli/native/home-query/HomeQuery.csproj").read_bytes()
         + b"\0"
-        + (ROOT / "native/home-common/Installation.cs").read_bytes()
+        + (ROOT / "cli/native/home-common/Installation.cs").read_bytes()
+        + b"\0"
+        + (ROOT / "cli/native/home-common/HomeSettings.cs").read_bytes()
     )
     assert manifest["source_sha256"] == hashlib.sha256(sources).hexdigest()
     files = home.load_helper()
@@ -453,7 +533,67 @@ def test_cli_reports_missing_tv_runtime_without_backup_or_writer(
     assert "Use the default watcher setup instead" in message
     assert sdk.DOTNET_UNAVAILABLE_MARKER not in message
     assert events == ["connect", "runtime_check", "close"]
-    assert not list(tmp_path.iterdir()) and not capsys.readouterr().out
+    assert {path.name for path in tmp_path.iterdir()} == {"cli-logs"}
+    logs = list((tmp_path / "cli-logs").glob("*.log"))
+    assert len(logs) == 1
+    records = [json.loads(line) for line in logs[0].read_text().splitlines()]
+    assert records[0]["data"]["action"] == action
+    assert records[-1]["event"] == "command.finish"
+    assert records[-1]["data"]["failed"] is True
+    assert records[-1]["data"]["error"] == "sdk_unavailable"
+    console = capsys.readouterr()
+    assert not console.out
+    assert "aerotizen logs export" in console.err
+
+
+def test_failed_home_backup_export_keeps_unavailable_getters_without_raw_values(
+    monkeypatch, tmp_path, sdk_home_session
+):
+    document = query()
+    document["uid"] = 901
+    document["settings"][home.HOME_KEY] = {
+        "type": "string",
+        "status": "unavailable",
+        "value": None,
+        "error": "DllNotFoundException: /private/person/tv-library",
+    }
+    document["main_operation"] = {
+        "type": "string",
+        "status": "unavailable",
+        "value": None,
+        "error": "native return code -13",
+    }
+    document["settings"][home.STARTUP_KEYS[0]]["value"] = "Private.ThirdParty"
+    monkeypatch.setattr(
+        sdk,
+        "run",
+        lambda *args: {
+            "exit_code": 0,
+            "stdout": output(document).replace(home.CLEANUP_MARKER, sdk.CLEANUP_MARKER),
+            "staging_cleaned": True,
+        },
+    )
+    monkeypatch.setattr(cli, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(cli, "require_sdb", lambda host: nullcontext(sdk_home_session))
+    monkeypatch.setattr(cli.remote, "info", lambda host: {})
+    monkeypatch.setattr("sys.argv", ["aerotizen", "--tv", "192.0.2.10", "home", "backup"])
+
+    with pytest.raises(SystemExit, match="Cannot back up incomplete native Home state"):
+        cli.main()
+    target, _ = diagnostics.export_logs(tmp_path, tmp_path / "report.zip")
+    with zipfile.ZipFile(target) as archive:
+        text = archive.read("cli/session-1.log").decode()
+    records = {record["event"]: record["data"] for record in map(json.loads, text.splitlines())}
+    assert records["home.query_device"]["model"] == "UE43U8000FKXXU"
+    assert records["home.readback"]["firmware"] == "T-TEST-001"
+    assert records["home.readback"]["complete"] is False
+    assert records["home.readback"]["unavailable_settings"] == {
+        "operation/main": {"code": "native_return_code", "native_code": -13},
+        home.HOME_KEY: {"code": "home_library_unavailable"},
+    }
+    assert records["command.finish"]["error"] == "home_settings_incomplete"
+    for private in ("192.0.2.10", "test-device", "/private/person", "Private.ThirdParty"):
+        assert private not in text
 
 
 def test_zero_autostart_is_preserved_as_an_integer(tmp_path, status):

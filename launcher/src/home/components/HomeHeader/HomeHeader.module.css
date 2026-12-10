@@ -1,0 +1,175 @@
+.header {
+  --header-height: 112px;
+  --header-min-height: 0px;
+  --header-padding-top: 0px;
+  --header-padding-bottom: 0px;
+  --header-align: center;
+  --header-shortcuts-offset: 0px;
+  --header-tabs-clearance: 24px;
+  display: flex;
+  align-items: var(--header-align);
+  height: var(--header-height);
+  min-height: var(--header-min-height);
+  padding: var(--header-padding-top) 64px var(--header-padding-bottom);
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 4;
+
+  &[data-expanded="true"] {
+    --header-height: auto;
+    --header-min-height: 325px;
+    --header-padding-top: 26px;
+    --header-padding-bottom: 40px;
+    --header-align: flex-start;
+    --header-shortcuts-offset: 13px;
+  }
+
+  &[data-clock-position="start"] {
+    flex-direction: row-reverse;
+
+    & > [data-header-status] {
+      justify-content: flex-start;
+      margin-right: 0;
+      margin-left: 0;
+    }
+
+    & [data-clock="expanded"] {
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    & [data-clock-layout]:not([data-clock-layout="horizontal"]) [data-clock-part="time"] {
+      align-items: flex-start;
+    }
+
+    & [data-weather-part="expanded"] {
+      justify-content: flex-start;
+    }
+
+    [dir="rtl"] & [data-clock="expanded"] {
+      text-align: right;
+    }
+
+    [dir="rtl"] & [data-clock-layout]:not([data-clock-layout="horizontal"]) [data-clock-part="time"] {
+      align-items: flex-end;
+    }
+
+    [dir="rtl"] & [data-clock-layout="horizontal"] [data-clock-part="time"] {
+      justify-content: flex-end;
+    }
+  }
+}
+
+.shortcuts {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  position: relative;
+  margin-top: var(--header-shortcuts-offset);
+
+  [data-clock-position="start"] > & {
+    justify-content: flex-end;
+  }
+}
+
+.shortcut {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 64px;
+  flex: 0 0 64px;
+  margin-right: 18px;
+  border: var(--header-gear-border) solid transparent;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--header-icon-text, var(--fg));
+  background: var(--header-icon-surface, transparent);
+  box-shadow: var(--header-icon-shadow, none);
+  outline: none;
+
+  &[data-focused="true"] {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  > svg {
+    width: 40px;
+    height: 40px;
+  }
+}
+
+.nativeShortcut {
+  border: 2px solid transparent;
+  transition: color var(--motion-duration-feedback) linear;
+}
+
+.notice {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--update-notice);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.tabs {
+  position: relative;
+  z-index: 0;
+  align-self: flex-start;
+  margin: calc(24px - var(--header-padding-top)) var(--header-tabs-clearance) 0;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  padding: 7px;
+  height: 76px;
+  min-height: 76px;
+  border: 1px solid var(--header-tab-border);
+  border-radius: var(--header-tab-radius, 28px);
+  background: var(--header-tab-surface);
+  box-shadow: var(--header-tab-shadow);
+  isolation: var(--header-tab-isolation);
+}
+
+.tab {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 155px;
+  height: 60px;
+  padding: 0 25px;
+  font-family: var(--font-ui, "SamsungOne", "Roboto", Arial, sans-serif);
+  font-size: 25px;
+  font-weight: var(--header-tab-weight, 500);
+  border: 1px solid transparent;
+  border-radius: var(--header-tab-plate-radius, 20px);
+  transform: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--header-tab-text);
+  cursor: pointer;
+  transition: color var(--motion-duration-focus) ease-out;
+  outline: none;
+  &:last-child {
+    min-width: 205px;
+  }
+  &[aria-pressed="true"],
+  &[data-focused="true"] {
+    color: var(--fg);
+  }
+
+  &[data-focused="true"] {
+    text-shadow: var(--header-tab-focus-shadow, none);
+  }
+
+  [data-header-focus="tabs"][data-focused="true"] ~ &[data-focused="true"],
+  [data-header-focus="tabs"]:not([data-focused="true"]) ~ &[aria-pressed="true"] {
+    color: var(--header-tab-plate-text, var(--fg));
+  }
+}

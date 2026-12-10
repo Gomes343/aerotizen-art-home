@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# Builds the Art Home TV package: our screen + AeroTizen's service and homewatch client, unchanged.
+# Builds the Art Home TV package: our screen + AeroTizen's background service, unchanged.
 #
 #   ./build.sh [path/to/config.json]      → dist/package/ (folder) and dist/ArtHome.wgt
+#
+# The service and config.xml come from AeroTizen's own build (launcher 3.x is TypeScript): this script
+# runs it (`npm ci` the first time, then `node tools/build-launcher.mjs`, ~2 s) and takes
+# ../dist/launcher/{service,config.xml,js/build-info.js}. AEROTIZEN_DIST=<folder> uses a build you
+# already have instead. The launcher-side client (vendor/homewatch.js) is AeroTizen 2.5.0's, kept here
+# because 3.x folded it into its Preact app; the service still answers the same /home /leave /watch.
 #
 # The package keeps AeroTizen's identity (DclHome001 / DclHome001.Home / DclHome001.Watcher) on
 # purpose: the native helpers that assign the Home button (shipped prebuilt and checksum-verified in
@@ -12,13 +18,19 @@ cd "$(dirname "$0")"
 
 CONFIG=${1:-${ART_HOME_CONFIG:-config.json}}
 [ -f "$CONFIG" ] || { echo "config not found: $CONFIG (copy config.example.json)"; exit 1; }
-UP=../launcher          # AeroTizen's launcher (upstream)
+if [ -z "${AEROTIZEN_DIST:-}" ]; then
+  (cd .. && { [ -d node_modules ] || npm ci --no-audit --no-fund >/dev/null; } && node tools/build-launcher.mjs >/dev/null)
+  AEROTIZEN_DIST=../dist/launcher
+fi
+UP=$AEROTIZEN_DIST      # AeroTizen's built launcher (upstream)
+[ -f "$UP/service/index.js" ] || { echo "!! no AeroTizen service in $UP/service"; exit 1; }
 OUT=dist/package
 
 # empty instead of delete: a server container may bind-mount this folder for previews
 mkdir -p "$OUT" && find "$OUT" -mindepth 1 -delete && mkdir -p "$OUT/js"
 cp -r "$UP/service" "$OUT/service"
-cp "$UP/js/homewatch.js" "$OUT/js/homewatch.js"
+[ ! -f "$UP/js/build-info.js" ] || cp "$UP/js/build-info.js" "$OUT/js/build-info.js"   # the service's diagnostics read it
+cp vendor/homewatch.js "$OUT/js/homewatch.js"
 cp launcher/* "$OUT/"
 cp ../LICENSE "$OUT/LICENSE-AeroTizen.txt"
 sed -e 's#<name>AeroTizen</name>#<name>Art Home</name>#' "$UP/config.xml" > "$OUT/config.xml"

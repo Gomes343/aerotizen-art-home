@@ -1,16 +1,9 @@
-import { useLayoutEffect } from 'preact/hooks';
-import { useSettingsEnvironment } from './useSettingsEnvironment';
+import { useLayoutEffect } from "preact/hooks";
 
-// One owner for shell classes and the preview message, including close/unmount.
-export const useSettingsPresentation = (open: boolean, previewing: boolean) => {
-  const { services } = useSettingsEnvironment();
+// One owner for the Settings shell class, including close and unmount.
+export const useSettingsPresentation = (open: boolean) => {
   useLayoutEffect(() => {
-    document.body.classList.toggle('editing', open);
-    document.body.classList.toggle('previewing', open && previewing);
-    if (open && previewing) { services.showPreviewMessage(); } else { services.hidePreviewMessage(); }
-  }, [open, previewing, services]);
-  useLayoutEffect(() => () => {
-    document.body.classList.remove('editing', 'previewing');
-    services.hidePreviewMessage();
-  }, [services]);
+    document.body.classList.toggle("editing", open);
+    return () => document.body.classList.remove("editing");
+  }, [open]);
 };

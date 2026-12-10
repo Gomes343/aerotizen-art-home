@@ -4,14 +4,18 @@
     "lib": ["ES2018", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "forceConsistentCasingInFileNames": true,
     "types": ["vite/client"]
   },
-  "include": ["launcher/src/**/*.ts", "launcher/src/**/*.tsx"]
+  "include": ["launcher/src/**/*.ts", "launcher/src/**/*.tsx"],
+  "exclude": ["launcher/src/service"]
 }

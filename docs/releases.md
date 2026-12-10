@@ -4,7 +4,7 @@ AeroTizen has two release streams in one repository:
 
 | Component | Tag | Version files | Release notes |
 |---|---|---|---|
-| CLI | `cli-vX.Y.Z` | `src/aerotizen/__init__.py` | `CHANGELOG-CLI.md` |
+| CLI | `cli-vX.Y.Z` | `cli/src/aerotizen/__init__.py` | `cli/CHANGELOG.md` |
 | Launcher and watcher | `launcher-vX.Y.Z` | `launcher/version.txt`, `launcher/config.xml` | `launcher/CHANGELOG.md` |
 
 Release Please manages both versions from `.release-please-manifest.json`. The existing
@@ -88,21 +88,42 @@ and [required status checks](https://docs.github.com/en/repositories/configuring
 2. Release Please opens a separate release PR for each changed component. Review its
    version and notes and let CI pass.
 3. Merge the release PR. Release Please creates its tag and a **draft** GitHub release.
-4. The build workflow checks out that exact commit, runs CI, builds the assets, and
-   smoke-tests the CLI binaries. It publishes the release only after all required jobs
-   succeed and all assets have been uploaded.
+4. The build workflow checks out that exact commit and verifies whether its PR CI
+   already passed for the same base commit and source tree. It reuses matching test
+   results, or runs CI when a match cannot be verified. It always builds and validates
+   fresh launcher packages or CLI binaries, checks release versions and checksums,
+   and smoke-tests the CLI binaries before publishing.
+
+CI reuse requires a successful run of the repository's CI workflow for the PR that
+was squash-merged into the default branch. The recorded PR checkout must match the
+release commit's parent and complete source tree. A green run for another commit or
+only a matching source tree is insufficient. API errors, missing results and other
+merge shapes leave the normal test jobs enabled. Manual retries verify the selected
+tag commit, even when `main` has advanced.
+
+Reuse skips source-test jobs; it does not reuse release assets. Package builds, binary
+smoke tests, version validation, checksums and the final check that the tag has not
+moved still run for the pinned release commit.
 
 Release Please refreshes pending release PRs even when their release notes have not
 changed. This keeps the shared version manifest current after another component is
 released. Let CI pass again if that refresh changes the PR commit.
 
-Launcher source changes belong under `launcher/`. The CLI excludes `launcher/` and
-`tests/` from its release calculation, so a launcher change with JavaScript tests does
-not force a CLI release. A CLI source change with tests still releases the CLI. Shared
-root tooling and documentation can affect the CLI; a change needed in both components
-must also change the relevant launcher source or metadata. Test-only changes do not
-create releases. A commit scope such as `fix(launcher):` is useful context, but paths
-determine component ownership.
+Release Please tracks `cli/` and `launcher/` as separate packages. CLI source,
+package metadata, native helpers, and CLI build tools belong under `cli/`. Launcher
+source and release metadata belong under `launcher/`. Root documentation, tests, and
+shared tooling do not trigger either release. A change needed in both components must
+also change the relevant source or metadata in both package directories. The
+`desktop` scope excludes a change from both release PRs, even when it changes
+shared source in those directories. Use a separate PR for shared changes that
+need a CLI or launcher release.
+
+The manifest key for the CLI is `cli`; existing `cli-vX.Y.Z` tags and version history
+continue to identify the same component. Its workflow outputs use the `cli--` prefix.
+The root `pyproject.toml` forwards build hooks to `cli/`, so both
+`pip install git+https://github.com/helalaou/AeroTizen` and `pip install -e '.[dev]'`
+keep working. `pip install ./cli` builds the same package directly. Package metadata
+and dependencies are defined in `cli/pyproject.toml`.
 
 The launcher builder checks that `version.txt` and `config.xml` agree. Keep the app ID
 `DclHome001.Home` and package ID `DclHome001` stable for upgrades. Release Please updates
@@ -167,8 +188,18 @@ development build. A missing launcher also needs `aerotizen install launcher`.
 Intentional version selection remains available with
 `aerotizen install launcher --version X.Y.Z`.
 
-Launcher updates do not replace the CLI executable. Update detection inside the TV
-app is separate work.
+Launcher updates do not replace the CLI executable. In launcher 2.7.0, open
+**Settings → About** to see the installed version and update details.
+The launcher checks for releases at startup or when it returns
+to the foreground, at most once per 24 hours. It keeps the last result if GitHub
+is unavailable.
+
+A yellow dot on the Settings icon and the About row marks an unread update.
+Open **About** to clear the dots. The update details stay visible. The dots
+return once a newer launcher is installed and a further update is available.
+**What’s new** shows a short list from the release notes. AeroTizen saves the list
+with the update check so you can read it offline.
+Install updates from your computer with `aerotizen update launcher`.
 
 ### CLI updates
 
@@ -208,7 +239,16 @@ Python-installed copies report the exact pinned `python -m pip install --upgrade
 command for their interpreter and selected repository. The updater never replaces a
 Python interpreter or changes package-manager installations itself.
 
-See [CLI update validation](cli-updates.md) for the manual checks and native test matrix.
+To test CLI self-update, build the native helpers and install the packaging
+dependencies below. Run the validation script in a new temporary folder:
+
+```sh
+python cli/tools/test_cli_self_update.py --output /absolute/path/to/new-temporary-folder
+```
+
+It tests replacement, rollback and failure cases with temporary binaries and saves
+`report.json` and scenario logs. Use the generated fixtures for manual checks. The
+CI matrix runs the checks on Linux x64, Windows x64, macOS arm64 and macOS Intel.
 
 ## Local checks
 
@@ -220,7 +260,7 @@ npm ci
 npm run build
 python tools/build_release.py launcher --output dist/releases/launcher
 python -m pip install 'pyinstaller>=6.22.1,<7' certifi
-python tools/build_release.py cli --output dist/cli
+python cli/tools/build_release.py --output dist/cli
 ```
 
 `--tag launcher-vX.Y.Z` or `--tag cli-vX.Y.Z` also checks that a tag matches the source
@@ -228,7 +268,8 @@ version. CLI builds target the host OS and CPU. Each built executable is copied 
 the checkout and run with `--help` and `--version`, with Python paths removed.
 
 Launcher release jobs install the locked Node dependencies and compile Settings on the
-exact release commit. The unsigned WGT uses `dist/launcher/`, including the Preact license;
+exact release commit. The unsigned WGT uses `dist/launcher/`, including the Preact license
+and the `fonts/` folder, each family with its license;
 TypeScript sources, development tools and the legacy Settings renderer are excluded.
 The packager rejects missing builds, stale manifests and missing Settings runtime files.
 Node is needed to build the launcher, but is not needed to download or install a release.

@@ -1,11 +1,12 @@
 """build.sh against the current AeroTizen tree: the guard for merging upstream updates.
 
-The package takes three things from AeroTizen unchanged (service/, js/homewatch.js, config.xml). If an
+The package takes AeroTizen's built service/ and config.xml unchanged (and keeps 2.5.0's homewatch.js in vendor/). If an
 upstream release moves, renames or re-identifies any of them, these tests fail before a TV gets a broken
 package. Builds in a temporary copy, so the real dist/ (which a server may be serving) is never touched.
 """
 
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -22,8 +23,15 @@ class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = pathlib.Path(tempfile.mkdtemp())
+        # AeroTizen's own build (offline once node_modules exists) into a temporary folder, never ../dist
+        upstream = cls.tmp / "aerotizen-dist"
+        built = subprocess.run(
+            ["node", "tools/build-launcher.mjs"], cwd=REPO, capture_output=True, text=True, timeout=120
+        )
+        if built.returncode != 0:
+            raise RuntimeError("AeroTizen build failed (run `npm ci` at the repo root):\n" + built.stderr)
+        shutil.copytree(REPO / "dist" / "launcher", upstream)
         shutil.copytree(ART_HOME, cls.tmp / "art-home", ignore=shutil.ignore_patterns("dist", "tests", "art"))
-        (cls.tmp / "launcher").symlink_to(REPO / "launcher")
         shutil.copy(REPO / "LICENSE", cls.tmp / "LICENSE")
         config = json.loads((ART_HOME / "config.example.json").read_text())
         config["locale"] = "pt-BR"
@@ -31,6 +39,7 @@ class BuildTest(unittest.TestCase):
         cls.result = subprocess.run(
             ["bash", "build.sh", "config.json"],
             cwd=cls.tmp / "art-home",
+            env={**os.environ, "AEROTIZEN_DIST": str(upstream)},
             capture_output=True,
             text=True,
             timeout=60,

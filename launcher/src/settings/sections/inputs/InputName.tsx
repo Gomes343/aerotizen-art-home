@@ -1,15 +1,29 @@
-import { RemoteControl } from '../../components/RemoteControl';
-import { useTextInput } from '../../../shared/hooks/useTextInput';
-import type { SettingsActions } from '../../types';
+import { useTranslation } from "../../../shared/i18n/useTranslation";
+import { SettingsField } from "../../components/SettingsField/SettingsField";
+import { SettingsTextInput } from "../../components/SettingsTextInput/SettingsTextInput";
+import type { SettingsActions } from "../../types";
 
-interface Props { port: string; name?: string; placeholder?: string; actions: SettingsActions }
+const INPUT_NAME_MAX_LENGTH = 24;
+
+interface Props {
+  actions: SettingsActions;
+  name?: string;
+  placeholder?: string;
+  port: string;
+}
 
 export const InputName = ({ port, name, placeholder, actions }: Props) => {
-  const { focus, ...input } = useTextInput(name || '', value => actions.saveInputName(port, value));
+  const { t } = useTranslation();
   return (
-    <RemoteControl class="pill unit name-pill" focusKey={'name:' + port} onClick={focus}>
-      <span class="port">{port}</span>
-      <input {...input} type="text" maxLength={24} placeholder={placeholder || 'Add a name'} aria-label={port + ' name'} />
-    </RemoteControl>
+    <SettingsField title={port}>
+      <SettingsTextInput
+        focusKey={"name:" + port}
+        value={name || ""}
+        maxLength={INPUT_NAME_MAX_LENGTH}
+        placeholder={placeholder || t("inputs.addName")}
+        label={t("inputs.nameLabel", { port })}
+        onCommit={(value) => actions.saveInputName(port, value)}
+      />
+    </SettingsField>
   );
 };

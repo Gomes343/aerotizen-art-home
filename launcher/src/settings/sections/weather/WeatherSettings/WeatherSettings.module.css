@@ -1,0 +1,39 @@
+.change {
+  width: var(--settings-button-width);
+}
+
+.editor {
+  min-width: 0;
+}
+
+.searchControls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  grid-gap: 12px;
+}
+
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-row-gap: 12px;
+  margin: 20px 0;
+}
+
+.searchStatus {
+  --settings-hint-margin: 12px 0;
+}
+
+.automatic {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  grid-gap: 24px;
+  align-items: center;
+  margin-top: 20px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--settings-subtitle);
+  font-size: 20px;
+  line-height: 1.3;
+}

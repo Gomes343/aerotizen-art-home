@@ -1,0 +1,4 @@
+.track {
+  position: relative;
+  grid-gap: var(--continue-row-gap, 24px);
+}

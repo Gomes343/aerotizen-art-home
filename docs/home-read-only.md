@@ -2,13 +2,13 @@
 
 These commands inspect the TV's current native Home assignment and preserve the
 original values on the computer. They do not change Home, startup, Art Mode or
-watcher settings. [Apply and restore](home-apply-restore.md) use a separate writer.
+watcher settings. [Apply and restore](home-pc-flow.md) use a separate writer.
 
 ## Requirements
 
 - Working Developer Mode and an SDB connection from the current allowed host IP.
 - The read-only query payload, included in standalone CLI builds. Source users
-  build it with `python tools/build_home_query.py` and the .NET 6 SDK.
+  build it with `python cli/tools/build_home_query.py` and the .NET 6 SDK.
 
 The default transport runs as SDK UID 901 through the direct Python SDB session.
 It stages the helper in the standard SDK temporary folder and uses the published
@@ -47,6 +47,19 @@ The helper imports only native getters and memory-management functions. It has
 no settings setter or application-control setter. A missing native getter or
 unreadable value is reported as unavailable; a stock default is never invented.
 An incomplete query cannot become a backup.
+
+### Read current settings through a paired helper
+
+```sh
+aerotizen --tv TV_IP home status --paired
+```
+
+The command shows the current Home-button assignment and configured Home app,
+both startup app IDs, Smart Hub autostart, and AeroTizen's routing mode. Add
+`--json` to return the settings in separate Home button and startup groups.
+The TV needs an already paired helper with Home status support for the native
+values. Unavailable values are reported individually. AeroTizen's routing mode
+comes from the running launcher service.
 
 ## Backup behavior
 
@@ -136,7 +149,7 @@ Verified on `QE65LS03DAUXXU`, ARMv7, Tizen 9.0.0, build
 - 188 Python tests, Ruff lint/format, workflow Actionlint, and standalone smoke
   checks passed locally. Hosted CI and other platforms were not exercised here.
 
-[Sanitized TV evidence](home-read-only-tv-20261024.json) records the typed values
+[Sanitized TV evidence](../tests/fixtures/home-read-only-tv-20261024.json) records the typed values
 and checks. Private reports and the baseline retain the device binding; the public
 evidence excludes the network address, device identity hash and local backup path.
 This result does not establish native Home takeover, boot routing or restore.
@@ -155,8 +168,6 @@ app launches, playback controls, Home writes or watcher pause were used. The
 passive app-status API did not identify the visible app, so uninterrupted film
 playback was not independently measured.
 
-[SDK-only TV evidence](home-sdk-read-only-tv-20261024.json) records this result.
-This proved native reads without root on this TV and firmware. The current CLI
-now integrates that transport, with local automated checks. That CLI integration,
-native assignment, restore and power-on behavior have not been retested on the
-TV. The historical evidence files record the commands used at the time.
+[SDK-only TV evidence](../tests/fixtures/home-sdk-read-only-tv-20261024.json) records this result.
+This proved native reads without root on this TV and firmware. For later native
+assignment, restore and power-on tests, see the [PC-managed flow](home-pc-flow.md).

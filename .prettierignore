@@ -1,0 +1,6 @@
+# Build output and browser test artifacts.
+node_modules/
+build/
+dist/
+test-results/
+playwright-report/

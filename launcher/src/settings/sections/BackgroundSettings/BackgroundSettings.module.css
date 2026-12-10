@@ -1,0 +1,15 @@
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  grid-gap: 15px;
+  width: 100%;
+  margin-bottom: 20px;
+}
+
+.speedRow {
+  margin: 0 0 20px;
+}
+
+.hint {
+  --settings-hint-margin: 20px 0;
+}

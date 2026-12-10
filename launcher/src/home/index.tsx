@@ -1,41 +1,85 @@
-import { createRef, render } from 'preact';
-import { flushSync } from 'preact/compat';
-import { createStore } from '../shared/state/createStore';
-import { createSettingsStore } from '../settings/state/createSettingsStore';
-import { createHomeController } from './state/createHomeController';
-import { Home } from './Home';
-import type { HomeRuntime, Inventory } from './types';
+import { createRef, render } from "preact";
+import { flushSync } from "preact/compat";
 
-const runtime = window.AeroTizen as unknown as HomeRuntime;
-const mount = document.getElementById('home-root');
-if (!mount) {throw new Error('Home mount point is missing.');}
-const settings = createSettingsStore(runtime.settings, { ...runtime.config.DEFAULTS, home: [], tempUnit: 'C', timeFormat: '12' });
-const inventory = createStore<Inventory>({ apps: [], inputs: [], items: [], ready: false });
-const rows = createRef<HTMLElement>();
-const environment = createHomeController({ runtime, settings, inventory, rows, nodes: new Map(),
-  translate: value => runtime.i18n?.t(value) || value,
-  describe: app => runtime.tiles.describe(app),
-  columns: values => [3,4,5].includes(Number(values.homeCardColumns)) ? Number(values.homeCardColumns) : runtime.config.CARD_COLUMNS[values.cardSize === 'small' ? 'small' : 'big']
-}, flushSync);
-const refresh = () => flushSync(() => {
-  const inputs = runtime.inputs.sources.filter(source => runtime.inputs.isVisible ? runtime.inputs.isVisible(source) :
-    source.type === 'TV' ? runtime.settings.showLiveTv !== false : !(runtime.settings.hideDisconnectedHdmi && source.type === 'HDMI' && source.connected === false));
-  inventory.set({ apps: runtime.apps.all, inputs, items: runtime.continueWatching.items, ready: runtime.apps.ready });
-});
-const originalRender = runtime.inputs.render;
-runtime.inputs.render = refresh;
-runtime.homeScreen = { ...environment.bridge,
-  render() { refresh(); environment.bridge.focus(); },
-  buildRows() { refresh(); environment.bridge.focus(); },
-  refreshApps() { refresh(); environment.bridge.focus(); }
+import type { SettingsStore } from "../contracts/preferences";
+import type { StatusStores } from "../contracts/status";
+import type { LauncherUpdateNotice } from "../contracts/updates";
+import type { LauncherRuntime } from "../platform/tizen/launcherRuntime";
+import { describeApp } from "../shared/apps/appPresentation";
+import type { Translations } from "../shared/i18n/createTranslations";
+import { TranslationContext } from "../shared/i18n/useTranslation";
+import { InputScopeContext } from "../shared/input/context";
+
+import { Home } from "./components/Home/Home";
+import { createHomeController } from "./state/createHomeController";
+import { createHomeInventory } from "./state/createHomeInventory";
+
+export const mountHome = (
+  runtime: LauncherRuntime,
+  settings: SettingsStore,
+  mount: HTMLElement,
+  status: StatusStores,
+  translations: Translations,
+  updates: LauncherUpdateNotice,
+  onBackdropVisibilityChange: (visible: boolean) => void,
+) => {
+  const document = mount.ownerDocument;
+  const artworkEnvironment = { tv: !!runtime.tizen };
+  const initialTheme = document.body.getAttribute("data-theme") || "";
+  // Apply the shell appearance before any Home focus geometry is measured.
+  const syncShell = () => {
+    const values = settings.getSnapshot();
+    document.body.setAttribute("data-theme", values.theme);
+    document.documentElement.setAttribute("data-performance-mode", String(values.performanceMode));
+  };
+  syncShell();
+  const unsubscribeShell = settings.subscribe(syncShell);
+  const inventory = createHomeInventory(runtime, settings, flushSync);
+  const rows = createRef<HTMLElement>();
+  const environment = createHomeController(
+    {
+      runtime,
+      settings,
+      inventory,
+      status,
+      updates,
+      rows,
+      appItems: createRef<HTMLDivElement>(),
+      appViewport: createRef<HTMLDivElement>(),
+      continueItems: createRef<HTMLDivElement>(),
+      continueViewport: createRef<HTMLDivElement>(),
+      viewport: createRef<HTMLDivElement>(),
+      nodes: new Map(),
+      showMoveInstructions: () => runtime.toast(translations.getSnapshot().t("home.moveInstructions")),
+      describe: (app) => describeApp(app, artworkEnvironment),
+    },
+    flushSync,
+  );
+  const refresh = () => {
+    inventory.refresh();
+    environment.bridge.focus();
+  };
+  const bridge = { ...environment.bridge, render: refresh, buildRows: refresh, refreshApps: refresh };
+  const dispose = () => {
+    environment.bridge.blur();
+    render(null, mount);
+    inventory.dispose();
+    unsubscribeShell();
+    document.body.setAttribute("data-theme", initialTheme);
+    document.documentElement.removeAttribute("data-performance-mode");
+  };
+  try {
+    render(
+      <TranslationContext.Provider value={translations}>
+        <InputScopeContext.Provider value={environment.bridge.inputScope}>
+          <Home env={environment} onBackdropVisibilityChange={onBackdropVisibilityChange} />
+        </InputScopeContext.Provider>
+      </TranslationContext.Provider>,
+      mount,
+    );
+    return { bridge, dispose };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 };
-const unsubscribers = [runtime.apps.subscribe(refresh), runtime.inputs.subscribe(refresh), runtime.continueWatching.subscribe(refresh), settings.subscribe(refresh)];
-render(<Home env={environment} />, mount);
-// Native app handoffs may consume OK's release. Never carry a held press/menu
-// into the next visible session; return focus through the existing bridge.
-const visibility = () => document.hidden ? environment.bridge.blur() : environment.bridge.focus();
-document.addEventListener('visibilitychange', visibility);
-if (import.meta.hot) {import.meta.hot.dispose(() => {
-  document.removeEventListener('visibilitychange', visibility);
-  environment.bridge.blur(); render(null, mount); settings.dispose(); unsubscribers.forEach(unsubscribe => unsubscribe()); runtime.inputs.render = originalRender;
-});}

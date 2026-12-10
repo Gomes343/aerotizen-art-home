@@ -1,183 +1,518 @@
-import { focusControl } from '../../shared/navigation/focusControl';
-import { createStore } from '../../shared/state/createStore';
-import type { HomeEnvironment, HomeState, Page } from '../types';
+import { getAppGridColumns } from "../../shared/apps/appCardSizes";
+import { getHomeLayout, usesHomeAppRail } from "../../shared/homeLayout";
+import { createInputScope } from "../../shared/input/createInputScope";
+import { focusControl } from "../../shared/navigation/focusControl";
+import { createStore } from "../../shared/state/createStore";
+import { ADD_APPS_KEY } from "../homeControls";
+import type { HomeEnvironment, HomeMenuChoice, HomeState, Page } from "../types";
+
+import { revealHorizontalItem } from "./horizontalScroll";
+
+const HEADER_KEYS = ["gear", "samsung-home-shortcut", "home-tab", "apps-tab"] as const;
+const CLOCK_FIRST_HEADER_KEYS = ["home-tab", "apps-tab", "gear", "samsung-home-shortcut"] as const;
+// Reserve 16px for the focus outline beyond the 112px top and 80px bottom fades.
+const TOP_SCROLL_CLEARANCE = 128;
+const BOTTOM_SCROLL_CLEARANCE = 96;
+const APPS_END_CLEARANCE = 16;
+const HOME_MENU_CHOICES = [
+  { action: "move", label: "home.move" },
+  { action: "remove", label: "home.removeFromHome" },
+] as const;
+const APP_MENU_CHOICES = {
+  add: { action: "add", label: "home.addToHome" },
+  remove: { action: "remove", label: "home.removeFromHome" },
+} as const;
+
+type Rows = readonly (readonly string[])[];
+
+const getSelectedKey = (rows: Rows, selected: string, started: boolean) => {
+  const first = rows[1]?.[0];
+  if (!started && first) {
+    return first;
+  }
+  if (rows.some((row) => row.includes(selected))) {
+    return selected;
+  }
+  return first || "home-tab";
+};
+
+const getScrollOffset = ({
+  selected,
+  rows,
+  previous,
+  top,
+  bottom,
+  origin,
+  limit,
+}: {
+  selected: string;
+  rows: Rows;
+  previous: number;
+  top: number;
+  bottom: number;
+  origin: number;
+  limit: number;
+}) => {
+  if (rows[0].includes(selected) || rows[1]?.includes(selected)) {
+    return 0;
+  }
+  if (bottom - previous > limit) {
+    return bottom - limit;
+  }
+  if (top - previous < origin + TOP_SCROLL_CLEARANCE) {
+    return Math.max(0, top - origin - TOP_SCROLL_CLEARANCE);
+  }
+  return previous;
+};
+
+const moveItem = (items: readonly string[], from: number, to: number, item: string) => {
+  const remaining = items.filter((_, index) => index !== from);
+  return [...remaining.slice(0, to), item, ...remaining.slice(to)];
+};
+
+const getVerticalColumn = ({
+  rows,
+  row,
+  target,
+  selected,
+  page,
+  nodes,
+  getViewport,
+}: {
+  rows: Rows;
+  row: number;
+  target: number;
+  selected: string;
+  page: Page;
+  nodes: ReadonlyMap<string, HTMLElement>;
+  getViewport(key: string): HTMLElement | null;
+}) => {
+  if (target === 0) {
+    return rows[0].indexOf(page === "home" ? "home-tab" : "apps-tab");
+  }
+  if (row === 0) {
+    return 0;
+  }
+  const column = row === 0 ? 0 : rows[row].indexOf(selected);
+  if (!getViewport(selected) && !getViewport(rows[target][0])) {
+    return column;
+  }
+  const from = nodes.get(selected)?.getBoundingClientRect();
+  if (!from) {
+    return column;
+  }
+  const bounds = getViewport(rows[target][0])?.getBoundingClientRect();
+  const nearest = rows[target].reduce(
+    (nearest, key, column) => {
+      const rect = nodes.get(key)?.getBoundingClientRect();
+      if (!rect || (bounds && (rect.right <= bounds.left || rect.left >= bounds.right))) {
+        return nearest;
+      }
+      const distance = Math.abs(rect.left + rect.right - from.left - from.right);
+      return distance < nearest.distance ? { column, distance } : nearest;
+    },
+    { column, distance: Infinity },
+  );
+  return nearest.column;
+};
 
 // Remote transactions publish state synchronously; Preact owns every rendered node.
 // No app/service commands are reimplemented here.
-export const createHomeController = (env: Omit<HomeEnvironment, 'bridge' | 'state' | 'select' | 'activate' | 'showPage' | 'choose' | 'dismiss' | 'menuChoices'>,
-  transaction: (action: () => void) => void) => {
-  const { runtime: A, settings, inventory, nodes } = env;
-  const state = createStore<HomeState>({ page: 'home', selected: '', active: true, moving: null, draft: null, menu: null });
-  let timer: number | undefined, enterDown = false, scroll = 0, started = false;
-  const cancelPress = () => {
-    if (timer !== undefined) { window.clearTimeout(timer); }
-    timer = undefined; enterDown = false;
-  };
-  const update = (patch: Partial<HomeState>) => transaction(() => {
-    const before = state.getSnapshot();
-    if (Object.keys(patch).some(key => before[key as keyof HomeState] !== patch[key as keyof HomeState])) { state.set({ ...before, ...patch }); }
+export const createHomeController = (
+  env: Omit<
+    HomeEnvironment,
+    "bridge" | "state" | "select" | "activate" | "showPage" | "choose" | "dismiss" | "menuChoices"
+  >,
+  transaction: (action: () => void) => void,
+) => {
+  const { runtime, settings, inventory, nodes } = env;
+  const state = createStore<HomeState>({
+    page: "home",
+    appsEndOffset: 0,
+    scroll: 0,
+    continueOffset: 0,
+    selected: "",
+    active: true,
+    appOffset: 0,
+    moving: null,
+    draft: null,
+    menu: null,
   });
-  const homeIds = () => {
-    const saved = state.getSnapshot().draft || (settings.getSnapshot().home.length || A.settings.home !== null ? settings.getSnapshot().home : [A.config.FIREPLACE_ID]);
-    // Movement must address the same visible IDs as the grid, not stale saved apps.
-    return saved.filter(id => id === A.config.FIREPLACE_ID || !inventory.getSnapshot().ready || A.apps.byId(id));
-  };
-  const ids = () => state.getSnapshot().page === 'home' ? homeIds().filter(id => id === A.config.FIREPLACE_ID || !inventory.getSnapshot().ready || A.apps.byId(id)) : inventory.getSnapshot().apps.map(app => app.id);
-  const sourceKey = (source: { type: string; number?: number }) => 'input:' + source.type + ':' + source.number;
-  const rows = (): string[][] => {
-    const columns = env.columns(settings.getSnapshot()), all = ids(), result = [['gear', 'samsung-home-shortcut', 'home-tab', 'apps-tab']];
-    for (let i = 0; i < all.length; i += columns) {result.push(all.slice(i, i + columns).map(id => 'app:' + id));}
-    if (state.getSnapshot().page === 'home') {
-      if (settings.getSnapshot().continueWatching && inventory.getSnapshot().items.length) {result.push(inventory.getSnapshot().items.map(item => 'continue:' + item.key));}
-      const sources = inventory.getSnapshot().inputs;
-      if (sources.length) {result.push(sources.map(sourceKey));}
+  let timer: number | undefined;
+  let enterDown = false;
+  let started = false;
+  let navigated = false;
+  const cancelPress = () => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
     }
-    return result;
+    timer = undefined;
+    enterDown = false;
   };
-  const focus = () => {
-    if (document.hidden || A.settingsUi?.isOpen()) { update({ active: false }); return; }
+  const update = (patch: Partial<HomeState>) =>
+    transaction(() => {
+      const before = state.getSnapshot();
+      if (Object.keys(patch).some((key) => before[key as keyof HomeState] !== patch[key as keyof HomeState])) {
+        state.set({ ...before, ...patch });
+      }
+    });
+  const homeIds = () => {
+    const saved =
+      state.getSnapshot().draft ||
+      (settings.getSnapshot().homeInitialized ? settings.getSnapshot().home : [runtime.config.FIREPLACE_ID]);
+    // Movement must address the same visible IDs as the grid, not stale saved apps.
+    return saved.filter(
+      (id) => id === runtime.config.FIREPLACE_ID || !inventory.getSnapshot().ready || runtime.apps.byId(id),
+    );
+  };
+  const ids = () =>
+    state.getSnapshot().page === "home" ? homeIds() : inventory.getSnapshot().apps.map((app) => app.id);
+  const scrollApps = () => state.getSnapshot().page === "home" && usesHomeAppRail(settings.getSnapshot());
+  const getScroller = (key: string) => {
+    if (key.startsWith("continue:")) {
+      return {
+        track: env.continueItems.current,
+        viewport: env.continueViewport.current,
+        offset: "continueOffset",
+      } as const;
+    }
+    if (key.startsWith("app:") && scrollApps()) {
+      return { track: env.appItems.current, viewport: env.appViewport.current, offset: "appOffset" } as const;
+    }
+    return null;
+  };
+  const sourceKey = (source: { type: string; number?: number }) => "input:" + source.type + ":" + source.number;
+  const rows = () => {
+    const preferences = settings.getSnapshot();
+    const { page } = state.getSnapshot();
+    const columns = getAppGridColumns(preferences.homeCardColumns, page);
+    const appKeys = ids().map((id) => "app:" + id);
+    const all = page === "apps" ? [ADD_APPS_KEY, ...appKeys] : appKeys;
+    const rowLength = scrollApps() ? Math.max(1, all.length) : columns;
+    const appRows = Array.from({ length: Math.ceil(all.length / rowLength) }, (_, index) =>
+      all.slice(index * rowLength, (index + 1) * rowLength),
+    );
+    const clockFirst = preferences.clockPosition === "start";
+    const allRows: (readonly string[])[] = [clockFirst ? CLOCK_FIRST_HEADER_KEYS : HEADER_KEYS];
+    if (page === "apps") {
+      allRows.push(...appRows);
+      if (appKeys.length) {
+        allRows.push(["back-to-top"]);
+      }
+      return { allRows, scroll: "offset" as const };
+    }
+    const { items, inputs } = inventory.getSnapshot();
+    const continueRows =
+      preferences.continueWatching && items.length ? [items.map((item) => "continue:" + item.key)] : [];
+    const inputRows = inputs.length ? [inputs.map(sourceKey)] : [];
+    const layout = getHomeLayout(preferences.homeLayout);
+    const sectionRows = { apps: appRows, continueWatching: continueRows, inputs: inputRows };
+    for (const section of [...layout.main, ...layout.belowFold]) {
+      allRows.push(...sectionRows[section]);
+    }
+    return { allRows, scroll: layout.scroll };
+  };
+  const focus = (withinRow = false) => {
+    if (document.hidden || runtime.settingsUi?.isOpen()) {
+      update({ active: false });
+      return;
+    }
     const pending = state.getSnapshot();
     if (pending.moving && !ids().includes(pending.moving)) {
-      update({ moving: null, draft: null }); A.hideToast(); cancelPress();
+      update({ moving: null, draft: null });
+      runtime.hideToast();
+      cancelPress();
     }
-    if (pending.menu && !ids().includes(pending.menu.id)) { update({ menu: null }); cancelPress(); }
-    const list = rows(), old = state.getSnapshot().selected;
-    const selected = !started && list[1]?.[0] ? list[1][0] : list.some(row => row.includes(old)) ? old : list[1]?.[0] || 'home-tab';
-    if (list[1]?.length) { started = true; }
-    if (old !== selected) { cancelPress(); }
+    if (pending.menu && !ids().includes(pending.menu.id)) {
+      update({ menu: null });
+      cancelPress();
+    }
+    const { allRows: list, scroll: scrollMode } = rows();
+    const old = state.getSnapshot().selected;
+    // Allow a higher-priority rail to load after the initial Home render, until the user takes focus.
+    const selected = getSelectedKey(list, old, started && (scrollMode !== "native" || navigated));
+    if (list[1]?.length) {
+      started = true;
+    }
+    if (old !== selected) {
+      cancelPress();
+    }
     update({ selected, active: true });
-    const node = nodes.get(selected), main = env.rows.current;
-    if (!node || !main || A.settingsUi?.isOpen()) {return;}
-    focusControl(node);
-    const listNode = node.parentElement;
-    if (selected.startsWith('continue:') && listNode) {
-      const viewport = listNode.parentElement;
-      if (viewport) {
-        const previous = Number(listNode.dataset.offset || 0);
-        const offset = Math.max(0, Math.min(Math.max(previous, node.offsetLeft + node.offsetWidth - listNode.clientWidth), node.offsetLeft));
-        listNode.dataset.offset = String(offset);
-        listNode.style.transform = 'translate3d(' + (-offset) + 'px,0,0)';
-      }
+    const node = nodes.get(selected);
+    const main = env.rows.current;
+    if (!node || !main || runtime.settingsUi?.isOpen()) {
+      return;
     }
-    const rect = node.getBoundingClientRect(), top = main.getBoundingClientRect().top;
-    const origin = main.parentElement?.getBoundingClientRect().top || 0;
-    const y = rect.top - top + origin, bottom = rect.bottom - top + origin;
-    if (list[0].includes(selected) || list[1]?.includes(selected)) {scroll = 0;}
-    else if (bottom - scroll > 1000) {scroll = bottom - 1000;}
-    else if (y - scroll < origin + 128) {scroll = Math.max(0, y - origin - 128);}
-    main.closest('.content-viewport')?.classList.toggle('is-scrolled', scroll > 0);
-    main.style.transform = 'translate3d(0,' + (-scroll) + 'px,0)';
+    if (inputScope.getPath().length === 1) {
+      focusControl(node);
+    }
+    const scroller = getScroller(selected);
+    if (scroller?.track && scroller.viewport) {
+      const offset = revealHorizontalItem(
+        scroller.track,
+        node,
+        state.getSnapshot()[scroller.offset],
+        document.documentElement.dir === "rtl",
+      );
+      update({ [scroller.offset]: offset });
+    }
+    if (scrollMode === "native") {
+      const viewport = env.viewport.current;
+      if (viewport && !withinRow) {
+        const anchor = node.closest("[data-home-scroll-anchor]");
+        // Align the whole rail so focus scaling cannot move its resting position.
+        const offset = anchor
+          ? viewport.scrollTop + anchor.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom
+          : 0;
+        viewport.scrollTop = Math.max(0, Math.round(offset));
+      }
+      update({ appsEndOffset: 0, scroll: 0 });
+      return;
+    }
+    // Home's header and first row always use the top position. Avoid style/layout reads for each horizontal move.
+    if (pending.page === "home" && (list[0].includes(selected) || list[1]?.includes(selected))) {
+      update({ appsEndOffset: 0, scroll: 0 });
+      return;
+    }
+    const mainTop = main.getBoundingClientRect().top;
+    const apps = inventory.getSnapshot().apps;
+    const lastCardKey = apps.length ? "app:" + apps[apps.length - 1].id : ADD_APPS_KEY;
+    const lastAppRow = pending.page === "apps" ? list.find((row) => row.includes(lastCardKey)) : undefined;
+    const lastApp = lastAppRow && nodes.get(lastAppRow[0]);
+    const grid = lastApp?.parentElement;
+    // The grid edge stays fixed while the last app's focus scale animates.
+    const lastRowTop = lastApp && grid ? grid.getBoundingClientRect().bottom - lastApp.offsetHeight - mainTop : 0;
+    const appsEndOffset = Math.max(0, Math.round(lastRowTop - APPS_END_CLEARANCE));
+    if (selected === "back-to-top" || (pending.scroll === pending.appsEndOffset && lastAppRow?.includes(selected))) {
+      update({ appsEndOffset, scroll: appsEndOffset });
+      return;
+    }
+    const rect = node.getBoundingClientRect();
+    const viewportBounds = main.parentElement?.getBoundingClientRect();
+    const origin = viewportBounds?.top || 0;
+    const scroll = getScrollOffset({
+      selected,
+      rows: list,
+      previous: pending.scroll,
+      top: rect.top - mainTop + origin,
+      bottom: rect.bottom - mainTop + origin,
+      origin,
+      limit: (viewportBounds?.bottom || document.documentElement.clientHeight) - BOTTOM_SCROLL_CLEARANCE,
+    });
+    update({ appsEndOffset, scroll });
   };
-  const select = (selected: string) => {
-    if (state.getSnapshot().selected !== selected) { cancelPress(); }
-    update({ selected }); focus();
+  const select = (selected: string, withinRow = false) => {
+    navigated = true;
+    if (state.getSnapshot().selected !== selected) {
+      cancelPress();
+    }
+    update({ selected });
+    focus(withinRow);
   };
   const endMove = () => {
     const draft = state.getSnapshot().draft;
-    if (draft) { settings.update({ home: [...homeIds()] }); }
-    update({ moving: null, draft: null }); A.hideToast();
+    if (draft) {
+      settings.update({ home: [...homeIds()] });
+    }
+    update({ moving: null, draft: null });
+    runtime.hideToast();
   };
-  const dismiss = () => { update({ menu: null }); focus(); };
+  const dismiss = () => {
+    update({ menu: null });
+    focus();
+  };
   const showPage = (page: Page) => {
+    navigated = true;
     cancelPress();
-    endMove(); scroll = 0;
-    update({ page, menu: null, selected: page === 'home' ? 'home-tab' : 'apps-tab' }); focus();
+    endMove();
+    update({ page, appsEndOffset: 0, scroll: 0, menu: null, selected: page === "home" ? "home-tab" : "apps-tab" });
+    focus();
   };
   const activate = (key: string) => {
-    if (key === 'gear') { endMove(); A.settingsUi.open(); }
-    else if (key === 'samsung-home-shortcut') { if (A.homewatch.openSamsungHome) { A.homewatch.openSamsungHome(); } else { A.homewatch.useSamsungHome(); } }
-    else if (key === 'home-tab' || key === 'apps-tab') {showPage(key === 'home-tab' ? 'home' : 'apps');}
-    else if (key.startsWith('app:')) {
-      const id = key.slice(4), app = A.apps.byId(id);
-      if (id === A.config.FIREPLACE_ID) {A.apps.playFireplace();}
-      else if (app) {A.apps.launch(app);}
-    } else if (key.startsWith('continue:')) {
-      const item = inventory.getSnapshot().items.find(item => item.key === key.slice(9));
-      if (item) {A.continueWatching.open(item);}
+    if (key === "gear") {
+      endMove();
+      runtime.settingsUi?.open();
+    } else if (key === "samsung-home-shortcut") {
+      if (runtime.homewatch.openSamsungHome) {
+        runtime.homewatch.openSamsungHome();
+      } else {
+        runtime.homewatch.useSamsungHome();
+      }
+    } else if (key === "home-tab" || key === "apps-tab") {
+      showPage(key === "home-tab" ? "home" : "apps");
+    } else if (key === "back-to-top") {
+      select(ADD_APPS_KEY);
+    } else if (key === ADD_APPS_KEY) {
+      runtime.apps.openStore();
+    } else if (key.startsWith("app:")) {
+      const id = key.slice(4);
+      const app = runtime.apps.byId(id);
+      if (id === runtime.config.FIREPLACE_ID) {
+        runtime.apps.playFireplace();
+      } else if (app) {
+        runtime.apps.launch(app);
+      }
+    } else if (key.startsWith("continue:")) {
+      // Use the current service record; stale cards must not launch.
+      const item = runtime.continueWatching.getSnapshot().items.find((item) => item.key === key.slice(9));
+      if (item) {
+        runtime.continueWatching.open(item);
+      }
     } else {
-      const source = inventory.getSnapshot().inputs.find(source => sourceKey(source) === key);
-      if (source) {A.inputs.show(source);}
+      const source = inventory.getSnapshot().inputs.find((source) => sourceKey(source) === key);
+      if (source) {
+        runtime.inputs.show(source);
+      }
     }
   };
-  const menuChoices = () => state.getSnapshot().page === 'home' ? [{ action: 'move', label: 'Move' }, { action: 'remove', label: 'Remove from Home' }] :
-    [{ action: homeIds().includes(state.getSnapshot().menu?.id || '') ? 'remove' : 'add', label: homeIds().includes(state.getSnapshot().menu?.id || '') ? 'Remove from Home' : 'Add to Home' }];
+  const menuChoices = (): readonly HomeMenuChoice[] => {
+    if (state.getSnapshot().page === "home") {
+      return HOME_MENU_CHOICES;
+    }
+    const selected = homeIds().includes(state.getSnapshot().menu?.id || "");
+    return [selected ? APP_MENU_CHOICES.remove : APP_MENU_CHOICES.add];
+  };
   const choose = (index: number) => {
-    const menu = state.getSnapshot().menu, choice = menuChoices()[index];
-    if (!menu || !choice) {return;}
+    const menu = state.getSnapshot().menu;
+    const choice = menuChoices()[index];
+    if (!menu || !choice) {
+      return;
+    }
     update({ menu: null });
-    if (choice.action === 'move') { update({ moving: menu.id, draft: [...homeIds()] }); A.toast(env.translate('Use the arrows to move it, OK to drop')); return; }
-    const before = ids(), at = before.indexOf(menu.id), home = [...homeIds()];
-    settings.update({ home: choice.action === 'add' ? [...home, menu.id] : home.filter(id => id !== menu.id) });
-    if (state.getSnapshot().page === 'home') {
+    if (choice.action === "move") {
+      update({ moving: menu.id, draft: [...homeIds()] });
+      env.showMoveInstructions();
+      focus();
+      return;
+    }
+    const before = ids();
+    const at = before.indexOf(menu.id);
+    const home = [...homeIds()];
+    settings.update({
+      home: choice.action === "add" ? [...home, menu.id] : home.filter((id) => id !== menu.id),
+    });
+    if (state.getSnapshot().page === "home") {
       const after = ids();
-      update({ selected: after.length ? 'app:' + after[Math.min(Math.max(at, 0), after.length - 1)] :
-        inventory.getSnapshot().inputs.length ? sourceKey(inventory.getSnapshot().inputs[0]) : 'home-tab' });
+      const nextApp = after[Math.min(Math.max(at, 0), after.length - 1)];
+      const firstInput = inventory.getSnapshot().inputs[0];
+      const fallback = firstInput ? sourceKey(firstInput) : "home-tab";
+      update({ selected: nextApp ? "app:" + nextApp : fallback });
     }
     focus();
   };
-  const K = A.config.KEY;
-  const keydown = (code: number, event: Pick<KeyboardEvent, 'preventDefault'>) => transaction(() => {
-    const current = state.getSnapshot();
-    const delta = code === K.LEFT || code === K.UP ? -1 : 1;
-    if (![K.LEFT, K.RIGHT, K.UP, K.DOWN, K.BACK, K.ESC, K.ENTER].includes(code)) {return;}
-    event.preventDefault();
-    if (current.menu) {
-      if (code === K.BACK || code === K.ESC) {dismiss();}
-      else if (code === K.ENTER) { if (!enterDown) { enterDown = true; choose(current.menu.selected); } }
-      else {update({ menu: { ...current.menu, selected: Math.max(0, Math.min(menuChoices().length - 1, current.menu.selected + delta)) } });}
-      return;
-    }
-    if (current.moving) {
-      if (code === K.ENTER || code === K.BACK || code === K.ESC) { if (code !== K.ENTER || !enterDown) { enterDown = code === K.ENTER; endMove(); } return; }
-      const home = [...homeIds()], from = home.indexOf(current.moving), step = code === K.UP || code === K.DOWN ? env.columns(settings.getSnapshot()) : 1;
-      const to = Math.max(0, Math.min(home.length - 1, from + delta * step));
-      home.splice(from, 1); home.splice(to, 0, current.moving); update({ draft: home }); focus(); return;
-    }
-    if (code === K.ENTER) {
-      if (enterDown) {return;}
-      enterDown = true;
-      const selected = current.selected;
-      timer = window.setTimeout(() => {
-        timer = undefined;
-        if (enterDown && selected.startsWith('app:')) {update({ menu: { id: selected.slice(4), selected: 0 } });}
-      }, A.config.LONG_PRESS_MS);
-      return;
-    }
-    if (code === K.BACK || code === K.ESC) { if (current.page !== 'home') {showPage('home');} return; }
-    const all = rows(); let row = all.findIndex(items => items.includes(current.selected));
-    if (row < 0) { focus(); return; }
-    let column = all[row].indexOf(current.selected);
-    if (code === K.LEFT || code === K.RIGHT) {column += delta;}
-    else {
-      const target = row + delta;
-      if (target < 0 || target >= all.length) {return;}
-      if (row === 0) { column = 0; }
-      if (target === 0) { column = all[0].indexOf(current.page === 'home' ? 'home-tab' : 'apps-tab'); }
-      else if (current.selected.startsWith('continue:') || all[target][0]?.startsWith('continue:')) {
-        const from = nodes.get(current.selected)?.getBoundingClientRect();
-        if (from) {
-          let distance = Infinity;
-          const viewport = document.getElementById('continue-items')?.parentElement?.getBoundingClientRect();
-          all[target].forEach((key, i) => {
-            const rect = nodes.get(key)?.getBoundingClientRect();
-            if (!rect || key.startsWith('continue:') && viewport && (rect.right <= viewport.left || rect.left >= viewport.right)) {return;}
-            const d = Math.abs(rect.left + rect.right - from.left - from.right);
-            if (d < distance) { distance = d; column = i; }
-          });
-        }
+  const K = runtime.config.KEY;
+  const keydown = (code: number, event: Pick<KeyboardEvent, "preventDefault">) =>
+    transaction(() => {
+      const current = state.getSnapshot();
+      // Rows run right to left in RTL languages, so Left moves to the next item there.
+      const rtl = window.document?.documentElement.dir === "rtl";
+      const delta = code === K.UP || (code === K.LEFT && !rtl) || (code === K.RIGHT && rtl) ? -1 : 1;
+      if (![K.LEFT, K.RIGHT, K.UP, K.DOWN, K.BACK, K.ESC, K.ENTER].includes(code)) {
+        return;
       }
-      row = target;
-    }
-    select(all[row][Math.max(0, Math.min(all[row].length - 1, column))]);
-  });
+      event.preventDefault();
+      navigated = true;
+      if (current.moving) {
+        if (code === K.ENTER || code === K.BACK || code === K.ESC) {
+          if (code !== K.ENTER || !enterDown) {
+            enterDown = code === K.ENTER;
+            endMove();
+          }
+          return;
+        }
+        if (scrollApps() && (code === K.UP || code === K.DOWN)) {
+          return;
+        }
+        const home = [...homeIds()];
+        const from = home.indexOf(current.moving);
+        const step = code === K.UP || code === K.DOWN ? settings.getSnapshot().homeCardColumns : 1;
+        const to = Math.max(0, Math.min(home.length - 1, from + delta * step));
+        update({ draft: moveItem(home, from, to, current.moving) });
+        focus();
+        return;
+      }
+      if (code === K.ENTER) {
+        if (enterDown) {
+          return;
+        }
+        enterDown = true;
+        const selected = current.selected;
+        timer = window.setTimeout(() => {
+          timer = undefined;
+          if (enterDown && selected.startsWith("app:")) {
+            update({ menu: { id: selected.slice(4) } });
+          }
+        }, runtime.config.LONG_PRESS_MS);
+        return;
+      }
+      if (code === K.BACK || code === K.ESC) {
+        if (current.page !== "home") {
+          showPage("home");
+        }
+        return;
+      }
+      const { allRows: all } = rows();
+      const row = all.findIndex((items) => items.includes(current.selected));
+      if (row < 0) {
+        focus();
+        return;
+      }
+      const horizontal = code === K.LEFT || code === K.RIGHT;
+      const target = horizontal ? row : row + delta;
+      if (target < 0 || target >= all.length) {
+        return;
+      }
+      const column = horizontal
+        ? all[row].indexOf(current.selected) + delta
+        : getVerticalColumn({
+            rows: all,
+            row,
+            target,
+            selected: current.selected,
+            page: current.page,
+            nodes,
+            getViewport: (key) => getScroller(key)?.viewport || null,
+          });
+      select(all[target][Math.max(0, Math.min(all[target].length - 1, column))], horizontal);
+    });
   const keyup = (code: number) => {
-    if (code !== K.ENTER) {return;}
+    if (code !== K.ENTER) {
+      return;
+    }
     enterDown = false;
-    if (timer === undefined) {return;}
-    window.clearTimeout(timer); timer = undefined;
-    if (!state.getSnapshot().menu && !state.getSnapshot().moving) {activate(state.getSnapshot().selected);}
+    if (timer === undefined) {
+      return;
+    }
+    window.clearTimeout(timer);
+    timer = undefined;
+    if (!state.getSnapshot().menu && !state.getSnapshot().moving) {
+      activate(state.getSnapshot().selected);
+    }
   };
-  const bridge = { render: focus, buildRows: focus, refreshApps: focus, focus,
-    blur() { cancelPress(); update({ active: false, menu: null }); }, keydown, keyup };
+  const inputScope = createInputScope({
+    onCancel: cancelPress,
+    handle({ code, nativeEvent, phase }) {
+      if (phase === "down") {
+        keydown(code, nativeEvent);
+      } else {
+        keyup(code);
+      }
+      return "native";
+    },
+  });
+  const bridge = {
+    inputScope,
+    cancelInput: cancelPress,
+    render: focus,
+    buildRows: focus,
+    refreshApps: focus,
+    focus,
+    blur() {
+      cancelPress();
+      update({ active: false, menu: null });
+    },
+    keydown,
+    keyup,
+  };
   return { ...env, state, bridge, select, activate, showPage, choose, dismiss, menuChoices };
 };

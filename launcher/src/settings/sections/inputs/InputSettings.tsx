@@ -1,28 +1,78 @@
-import { Choice } from '../../components/Choice';
-import { InputName } from './InputName';
-import type { InputOption, SettingsSectionProps } from '../../types';
+import type { InputOption } from "../../../contracts/launcher";
+import { useTranslation } from "../../../shared/i18n/useTranslation";
+import { SettingsField } from "../../components/SettingsField/SettingsField";
+import { SettingsSection } from "../../components/SettingsSection/SettingsSection";
+import { SettingsToggle } from "../../components/SettingsToggle/SettingsToggle";
+import { useSettingsEnvironment } from "../../hooks/useSettingsEnvironment";
+import type { SettingsSectionProps } from "../../types";
 
-interface Props extends SettingsSectionProps { inputs: readonly InputOption[] }
+import { InputName } from "./InputName";
+import { IpControlProbe } from "./IpControlProbe";
 
-export const InputSettings = ({ settings, actions, inputs }: Props) => (
-  <>
-    <h3>HDMI ports</h3>
-    <p class="hint">Choose whether to show HDMI ports that the TV reports as disconnected.</p>
-    <Choice id="input-visibility" label="HDMI visibility" value={settings.hideDisconnectedHdmi}
-      options={[[false, 'Show all'], [true, 'Hide disconnected']]} onSelect={actions.setHdmiVisibility} />
-    <h3>Keep HDMI ports visible</h3>
-    <p class="hint">Recognised standby devices stay visible automatically. Use an override only for an unidentified device.</p>
-    <div id="hdmi-keep-visible">
-      {inputs.filter(input => /^HDMI \d+$/.test(input.port)).map(input => {
-        const number = input.port.slice(5);
-        return <Choice key={input.port} id={'hdmi-keep:' + number} label={input.port + ' standby visibility'}
-          value={settings.hdmiKeepVisible[number] === true} options={[[false, input.port + ': Automatic'], [true, input.port + ': Always show']]}
-          onSelect={keep => actions.setHdmiKeepVisible(number, keep)} />;
-      })}
-    </div>
-    <h3>Input names</h3>
-    <div id="input-names" class="units">
-      {inputs.map(input => <InputName key={input.port} {...input} name={settings.inputNames[input.port]} actions={actions} />)}
-    </div>
-  </>
-);
+interface Props extends SettingsSectionProps {
+  inputs: readonly InputOption[];
+}
+
+export const InputSettings = ({ settings, actions, inputs }: Props) => {
+  const { t } = useTranslation();
+  const { services } = useSettingsEnvironment();
+  return (
+    <>
+      <SettingsField title={t("inputs.liveTv")} description={t("inputs.liveTvHint")}>
+        <SettingsToggle
+          focusKey="live-tv-visibility"
+          label={t("inputs.liveTvVisibility")}
+          checked={settings.showLiveTv}
+          onChange={actions.setLiveTvVisible}
+        />
+      </SettingsField>
+      <SettingsField title={t("inputs.showHeading")}>
+        <SettingsToggle
+          focusKey="inputs-heading-visibility"
+          label={t("inputs.showHeading")}
+          checked={settings.showInputsHeading}
+          onChange={actions.setInputsHeadingVisible}
+        />
+      </SettingsField>
+      <SettingsField title={t("inputs.hideDisconnected")} description={t("inputs.hdmiHint")}>
+        <SettingsToggle
+          focusKey="input-visibility"
+          label={t("inputs.hideDisconnected")}
+          checked={settings.hideDisconnectedHdmi}
+          onChange={actions.setHdmiVisibility}
+        />
+      </SettingsField>
+      <SettingsSection
+        title={t("inputs.keepVisible")}
+        description={t("inputs.keepHint")}
+        hidden={!settings.hideDisconnectedHdmi}
+      >
+        <div id="hdmi-keep-visible">
+          {inputs
+            .filter((input) => /^HDMI \d+$/.test(input.port))
+            .map((input) => {
+              const number = input.port.slice(5);
+              return (
+                <SettingsField key={input.port} title={t("inputs.alwaysShow", { port: input.port })}>
+                  <SettingsToggle
+                    focusKey={"hdmi-keep:" + number}
+                    label={t("inputs.alwaysShow", { port: input.port })}
+                    checked={settings.hdmiKeepVisible[number] === true}
+                    onChange={(keep) => actions.setHdmiKeepVisible(number, keep)}
+                  />
+                </SettingsField>
+              );
+            })}
+        </div>
+      </SettingsSection>
+      <SettingsSection title={t("inputs.names")}>
+        <div id="input-names">
+          {inputs.map((input) => (
+            <InputName key={input.port} {...input} name={settings.inputNames[input.port]} actions={actions} />
+          ))}
+        </div>
+      </SettingsSection>
+      {services.canLearnIpControlInput() && <IpControlProbe />}
+    </>
+  );
+};

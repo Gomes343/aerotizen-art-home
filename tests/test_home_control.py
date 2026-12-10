@@ -9,17 +9,20 @@ import shutil
 import subprocess
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from aerotizen import cli, home, home_control, sdk
+from aerotizen import cli, home, home_control, remote, sdk
+from aerotizen.sdb import SdbError
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
 def status():
-    evidence = json.loads((ROOT / "docs/home-read-only-tv-20261024.json").read_text())
+    evidence = json.loads((Path(__file__).parent / "fixtures/home-read-only-tv-20261024.json").read_text())
     return {
         "schema_version": 1,
         "queried_at": "2026-10-24T18:00:00+00:00",
@@ -59,10 +62,65 @@ def test_cli_preview_never_discovers_or_connects(monkeypatch, action, capsys):
     assert "tv_recovery" not in result
 
 
+@pytest.mark.parametrize("helper_supports_home_status", [True, False])
+def test_cli_paired_home_status_shows_current_settings_by_action(
+    monkeypatch, capsys, helper_supports_home_status
+):
+    native_settings = {
+        "home_button_app": "com.samsung.tv.csfs",
+        "home_app": "DclHome001.Home",
+        "startup_app": "org.tizen.tv-viewer",
+        "startup_backup_app": None,
+        "smart_hub_autostart": False,
+    }
+    watcher = json.dumps({"homeControl": {"protocol": 1, "app_id": home.releases.APP_ID, "mode": "native"}})
+    session = SimpleNamespace(
+        managed_root=True,
+        read_root_home_status=lambda: native_settings if helper_supports_home_status else None,
+        tcp_request=lambda *_args, **_kwargs: b"HTTP/1.0 200 OK\r\n\r\n" + watcher.encode(),
+    )
+    monkeypatch.setattr(cli, "require_sdb", lambda _: nullcontext(session))
+    monkeypatch.setattr(
+        home, "load_helper", lambda: pytest.fail("Paired status must read the installed helper")
+    )
+    monkeypatch.setattr(
+        "sys.argv", ["aerotizen", "--tv", "192.0.2.10", "home", "status", "--paired", "--json"]
+    )
+    cli.main()
+
+    report = json.loads(capsys.readouterr().out)
+    assert report["aerotizen_routing_mode"] == "native"
+    if helper_supports_home_status:
+        assert report["native_settings_source"] == "paired_helper"
+        assert report["home_button"] == {
+            "assigned_app": "com.samsung.tv.csfs",
+            "configured_app": "DclHome001.Home",
+        }
+        assert report["startup"] == {
+            "app": "org.tizen.tv-viewer",
+            "backup_app": None,
+            "smart_hub_autostart": False,
+        }
+    else:
+        assert report["native_settings_source"] is None
+        assert report["home_button"] == {"assigned_app": None, "configured_app": None}
+        assert report["startup"] == {"app": None, "backup_app": None, "smart_hub_autostart": None}
+
+
+def test_cli_paired_home_status_requires_pairing_without_falling_back(monkeypatch):
+    monkeypatch.setattr(cli, "require_sdb", lambda _: nullcontext(SimpleNamespace(managed_root=False)))
+    monkeypatch.setattr(
+        home, "load_helper", lambda: pytest.fail("Paired status must not fall back to the SDK query")
+    )
+    monkeypatch.setattr("sys.argv", ["aerotizen", "--tv", "192.0.2.10", "home", "status", "--paired"])
+    with pytest.raises(SystemExit, match="requires a connection through the paired TV helper"):
+        cli.main()
+
+
 def test_control_payload_matches_current_sources():
     manifest = json.loads(home_control.PAYLOAD_PATH.read_text())
     sources = b"\0".join(
-        (ROOT / "native/home-control" / name).read_bytes()
+        (ROOT / "cli/native/home-control" / name).read_bytes()
         for name in (
             "HomeControl.cs",
             "ControlPolicy.cs",
@@ -75,7 +133,7 @@ def test_control_payload_matches_current_sources():
     assert home_control.load_helper()[home_control.HELPER_FILES[0]].startswith(b"MZ")
 
 
-def native_result(action, *, success=True, rolled_back=False):
+def native_result(action, *, success=True, rolled_back=False, startup_settings_restored=False, failure=None):
     return {
         "stdout": home_control.PREFIX
         + json.dumps(
@@ -86,6 +144,8 @@ def native_result(action, *, success=True, rolled_back=False):
                 "result": {
                     "Success": success,
                     "RolledBack": rolled_back,
+                    "StartupSettingsRestored": startup_settings_restored,
+                    "Failure": failure,
                     "Error": None if success else "simulated failure",
                 },
             }
@@ -107,6 +167,9 @@ def test_change_journals_before_writer_and_preserves_original(
     if action == "apply":
         final["home"]["main_operation"]["value"] = home.releases.APP_ID
         final["home"]["settings"][home.HOME_KEY]["value"] = home.releases.APP_ID
+        for key in home.STARTUP_KEYS:
+            final["home"]["settings"][key]["value"] = home.releases.APP_ID
+        final["home"]["settings"][home.AUTOSTART_KEY]["value"] = 1
         final["watcher"]["control"]["mode"] = "native"
     if launcher_boot_backup:
         status["home"]["settings"]["db/appfw/booting_appid_backup"]["value"] = home.releases.APP_ID
@@ -116,6 +179,7 @@ def test_change_journals_before_writer_and_preserves_original(
     def run(session, files, entrypoint, args):
         request = json.loads(files["request.json"])
         assert base64.b64decode(request["baseline_base64"]) == raw
+        assert request.get("boot", False) is (action == "apply")
         receipt = next(tmp_path.rglob("transactions/*.json"))
         assert json.loads(receipt.read_text())["state"] == "pending"
         assert args == ("request.json",) and entrypoint == home_control.HELPER_FILES[0]
@@ -124,6 +188,8 @@ def test_change_journals_before_writer_and_preserves_original(
     monkeypatch.setattr(sdk, "run", run)
     result = home_control.change(object(), {}, action, state_dir=tmp_path)
     assert result["success"] and backup.read_bytes() == raw
+    if action == "apply":
+        assert result["startup_settings_restored"] is False
     receipt = Path(result["receipt"])
     assert json.loads(receipt.read_text())["state"] == (
         "applied_verified" if action == "apply" else "restored_verified"
@@ -159,10 +225,10 @@ def test_preflight_never_invokes_writer_on_mismatch(monkeypatch, tmp_path, statu
         ("QE55Q70BATXXU", "T-OTHER-TIZEN6"),
     ],
 )
-@pytest.mark.parametrize("boot", [False, True])
+@pytest.mark.parametrize("startup_settings_restored", [False, True])
 @pytest.mark.parametrize("installed", [False, True])
 def test_other_models_roundtrip_their_own_original_values(
-    monkeypatch, tmp_path, status, model, firmware, boot, installed
+    monkeypatch, tmp_path, status, model, firmware, startup_settings_restored, installed
 ):
     status["device"].update(model=model, firmware_build=firmware, os_version="7.0.0", cpu_arch="armv7l")
     status["home"]["main_operation"]["value"] = "Other.StockHome"
@@ -176,8 +242,10 @@ def test_other_models_roundtrip_their_own_original_values(
     native["home"]["main_operation"]["value"] = home.releases.APP_ID
     native["home"]["settings"][home.HOME_KEY]["value"] = home.releases.APP_ID
     native["watcher"]["control"].update(mode="native", baseline_sha256=hashlib.sha256(raw).hexdigest())
-    if boot:
-        native["home"]["settings"]["db/menu/smart_hub/ontvsetting/auto_start"]["value"] = 1
+    if not startup_settings_restored:
+        native["home"]["settings"][home.AUTOSTART_KEY]["value"] = 1
+        for key in home.STARTUP_KEYS:
+            native["home"]["settings"][key]["value"] = home.releases.APP_ID
     restoring = copy.deepcopy(native)
     restored = copy.deepcopy(status)
     if not installed:
@@ -196,12 +264,13 @@ def test_other_models_roundtrip_their_own_original_values(
             native["watcher"]["control"]["transaction"] = request["transaction"]
             if installed:
                 restoring["watcher"]["control"]["transaction"] = request["transaction"]
-        elif boot:
-            assert ("restore_boot_transaction" if installed else "recovery_apply") in request
+            return native_result("apply", startup_settings_restored=startup_settings_restored)
+        recovery_key = "restore_boot_transaction" if installed else "recovery_apply"
+        assert (recovery_key in request) is (not startup_settings_restored)
         return native_result(request["action"])
 
     monkeypatch.setattr(sdk, "run", run)
-    assert home_control.change(object(), {}, "apply", boot=boot, state_dir=tmp_path)["success"]
+    assert home_control.change(object(), {}, "apply", state_dir=tmp_path)["success"]
     assert home_control.change(object(), {}, "restore", state_dir=tmp_path)["success"]
     assert backup.read_bytes() == raw
 
@@ -260,11 +329,18 @@ def test_failed_native_apply_retains_rollback_result_and_original(monkeypatch, t
     saved = home.save_backup(status, state_dir=tmp_path)
     original = Path(saved["path"]).read_bytes()
     monkeypatch.setattr(home, "read_status", lambda *args: status)
-    monkeypatch.setattr(sdk, "run", lambda *args: native_result("apply", success=False, rolled_back=True))
-    with pytest.raises(home.HomeError, match="simulated failure"):
+    monkeypatch.setattr(
+        sdk,
+        "run",
+        lambda *args: native_result(
+            "apply", success=False, rolled_back=True, failure={"Differences": {home.STARTUP_KEYS[0]: {}}}
+        ),
+    )
+    with pytest.raises(home.HomeError, match=r"simulated failure.*db/appfw/startup_appid"):
         home_control.change(object(), {}, "apply", state_dir=tmp_path)
     receipt = json.loads(next(tmp_path.rglob("transactions/*.json")).read_text())
     assert receipt["state"] == "rolled_back" and Path(saved["path"]).read_bytes() == original
+    assert receipt["host_failure_stage"] == "native_result"
 
 
 def test_transport_failure_keeps_pending_recovery_receipt(monkeypatch, tmp_path, status):
@@ -279,6 +355,8 @@ def test_transport_failure_keeps_pending_recovery_receipt(monkeypatch, tmp_path,
         home_control.change(object(), {}, "apply", state_dir=tmp_path)
     receipt = json.loads(next(tmp_path.rglob("transactions/*.json")).read_text())
     assert receipt["state"] == "pending" and receipt["error"] == "callback lost"
+    assert receipt["host_failure_stage"] == "writer_response"
+    assert "native_result" not in receipt
 
 
 def test_final_readback_cannot_claim_success_on_a_watcher_mismatch(monkeypatch, tmp_path, status):
@@ -289,6 +367,36 @@ def test_final_readback_cannot_claim_success_on_a_watcher_mismatch(monkeypatch, 
         home_control.change(object(), {}, "apply", state_dir=tmp_path)
     receipt = json.loads(next(tmp_path.rglob("transactions/*.json")).read_text())
     assert receipt["state"] == "applied" and "error" in receipt
+    assert receipt["host_failure_stage"] == "final_verification"
+
+
+@pytest.mark.parametrize("partial_startup", [None, home.STARTUP_KEYS[1], home.AUTOSTART_KEY])
+def test_cli_only_reports_startup_fallback_after_saved_settings_are_verified(
+    monkeypatch, tmp_path, status, capsys, partial_startup
+):
+    home.save_backup(status, state_dir=tmp_path)
+    final = copy.deepcopy(status)
+    final["home"]["main_operation"]["value"] = home.releases.APP_ID
+    final["home"]["settings"][home.HOME_KEY]["value"] = home.releases.APP_ID
+    final["watcher"]["control"]["mode"] = "native"
+    if partial_startup:
+        final["home"]["settings"][partial_startup]["value"] = (
+            1 if partial_startup == home.AUTOSTART_KEY else home.releases.APP_ID
+        )
+    reads = iter([status, final])
+    monkeypatch.setattr(home, "read_status", lambda *args: next(reads))
+    monkeypatch.setattr(sdk, "run", lambda *args: native_result("apply", startup_settings_restored=True))
+    monkeypatch.setattr(cli, "STATE_DIR", tmp_path)
+    monkeypatch.setattr(cli, "pick_tv", lambda args: "TV")
+    monkeypatch.setattr(cli, "require_sdb", lambda host: nullcontext(object()))
+    monkeypatch.setattr(home, "device_info", lambda *args, **kwargs: {})
+    monkeypatch.setattr("sys.argv", ["aerotizen", "home", "apply", "--yes"])
+    if partial_startup:
+        with pytest.raises(SystemExit, match=rf"final Home/watcher.*{partial_startup}"):
+            cli.main()
+    else:
+        cli.main()
+        assert "Home applied. Startup settings restored" in capsys.readouterr().out
 
 
 def test_native_policy_failure_boundaries_run_on_host_without_tizen():
@@ -310,16 +418,19 @@ def test_native_policy_failure_boundaries_run_on_host_without_tizen():
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "POLICY_TESTS_PASSED=107" in result.stdout
+    assert "POLICY_TESTS_PASSED=115" in result.stdout
 
 
-def test_boot_preview_has_no_device_contact(monkeypatch, capsys):
+@pytest.mark.parametrize("alias", [[], ["--boot"]])
+def test_apply_preview_includes_startup_without_device_contact(monkeypatch, capsys, alias):
     monkeypatch.setattr(cli, "pick_tv", lambda *args: pytest.fail("No TV contact allowed"))
-    monkeypatch.setattr("sys.argv", ["aerotizen", "home", "apply", "--boot", "--json"])
+    monkeypatch.setattr("sys.argv", ["aerotizen", "home", "apply", *alias, "--json"])
     cli.main()
-    result = json.loads(capsys.readouterr().out)
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
     assert result["boot"] is True and result["will_write"] is False
     assert "autostart (1)" in result["startup"]
+    assert ("--boot option is deprecated" in captured.err) is bool(alias)
 
 
 @pytest.mark.parametrize("derived", [False, True])
@@ -351,13 +462,18 @@ def test_boot_apply_and_receipt_bound_restore(monkeypatch, tmp_path, status, der
         return native_result(request["action"])
 
     monkeypatch.setattr(sdk, "run", run)
-    assert home_control.change(object(), {}, "apply", boot=True, state_dir=tmp_path)["success"]
+    if not derived:
+        with pytest.raises(home.HomeError, match=r"final Home/watcher.*db/appfw/startup_appid"):
+            home_control.change(object(), {}, "apply", state_dir=tmp_path)
+        return
+    assert home_control.change(object(), {}, "apply", state_dir=tmp_path)["success"]
     assert home_control.change(object(), {}, "restore", state_dir=tmp_path)["success"]
     assert Path(saved["path"]).read_bytes() == raw
 
 
 @pytest.mark.parametrize(
-    "receipt_kind", ["missing", "normal_home", "wrong_baseline", "wrong_token", "wrong_raw"]
+    "receipt_kind",
+    ["missing", "normal_home", "startup_fallback", "wrong_baseline", "wrong_token", "wrong_raw"],
 )
 def test_boot_restore_refuses_missing_or_unrelated_receipts(monkeypatch, tmp_path, status, receipt_kind):
     saved = home.save_backup(status, state_dir=tmp_path)
@@ -386,7 +502,10 @@ def test_boot_restore_refuses_missing_or_unrelated_receipts(monkeypatch, tmp_pat
     if receipt_kind != "missing":
         path = Path(saved["path"]).parent / "transactions" / f"{token}.json"
         path.parent.mkdir()
-        path.write_text(json.dumps({"request": request}))
+        receipt = {"request": request}
+        if receipt_kind == "startup_fallback":
+            receipt["native_result"] = {"Success": True, "StartupSettingsRestored": True}
+        path.write_text(json.dumps(receipt))
     monkeypatch.setattr(home, "read_status", lambda *args: status)
     monkeypatch.setattr(sdk, "run", lambda *args: pytest.fail("No writer allowed"))
     with pytest.raises(home.HomeError, match="matching boot receipt"):
@@ -406,13 +525,13 @@ def test_removed_art_return_option_refuses_before_tv_contact(monkeypatch, capsys
     assert "unrecognized arguments: --art-return" in capsys.readouterr().err
 
 
-def test_apply_help_does_not_offer_art_return(monkeypatch, capsys):
+def test_apply_help_hides_removed_options(monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["aerotizen", "home", "apply", "--help"])
     with pytest.raises(SystemExit) as error:
         cli.main()
     assert error.value.code == 0
     output = capsys.readouterr().out
-    assert "--boot" in output and "--art-return" not in output
+    assert "--boot" not in output and "--art-return" not in output
 
 
 @pytest.mark.parametrize("installed", [False, True])
@@ -782,3 +901,271 @@ def test_reinstallation_during_restore_cannot_claim_verified_success(monkeypatch
         home_control.change(object(), {}, "restore", state_dir=tmp_path)
     receipt = json.loads(next(tmp_path.rglob("transactions/*.json")).read_text())
     assert receipt["state"] == "restored" and "error" in receipt
+
+
+@pytest.fixture
+def launcher_startup(monkeypatch, status, tmp_path):
+    backup = Path(home.save_backup(status, state_dir=tmp_path)["path"])
+    raw = backup.read_bytes()
+    offline = copy.deepcopy(status)
+    offline["watcher"] = {"reachable": False, "state": "unknown"}
+    final = copy.deepcopy(status)
+    final["home"]["main_operation"]["value"] = home.releases.APP_ID
+    final["home"]["settings"][home.HOME_KEY]["value"] = home.releases.APP_ID
+    for key in home.STARTUP_KEYS:
+        final["home"]["settings"][key]["value"] = home.releases.APP_ID
+    final["home"]["settings"][home.AUTOSTART_KEY]["value"] = 1
+    final["watcher"]["control"]["mode"] = "native"
+    session = SimpleNamespace(host="192.0.2.10", shell_bounded=Mock(return_value=""))
+    query = Mock(side_effect=[offline, status, final])
+    launch = Mock(return_value=(True, "HTTP 200 true"))
+
+    def write(connection, files, entrypoint, args):
+        assert connection is session
+        request = json.loads(files["request.json"])
+        assert base64.b64decode(request["baseline_base64"]) == raw
+        assert json.loads(next(tmp_path.rglob("transactions/*.json")).read_text())["state"] == "pending"
+        return native_result("apply")
+
+    writer = Mock(side_effect=write)
+    now = [0.0]
+    clock = SimpleNamespace(
+        monotonic=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+    )
+    monkeypatch.setattr(home, "read_status", query)
+    monkeypatch.setattr(remote, "rest_launch", launch)
+    monkeypatch.setattr(sdk, "run", writer)
+    monkeypatch.setattr(home_control, "time", clock)
+    return SimpleNamespace(
+        backup=backup,
+        raw=raw,
+        offline=offline,
+        ready=status,
+        final=final,
+        session=session,
+        query=query,
+        launch=launch,
+        writer=writer,
+        now=now,
+    )
+
+
+def test_apply_starts_launcher_once_and_waits_before_journaling(launcher_startup, tmp_path, capsys):
+    h = launcher_startup
+
+    def delayed_ready(*args):
+        if h.query.call_count <= 3:
+            assert not list(tmp_path.rglob("transactions/*.json"))
+            h.writer.assert_not_called()
+            return h.offline
+        return h.ready if h.query.call_count == 4 else h.final
+
+    h.query.side_effect = delayed_ready
+    result = home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    assert result["success"] and result["status"] == h.final
+    h.launch.assert_called_once_with(h.session.host, home.releases.APP_ID)
+    h.session.shell_bounded.assert_not_called()
+    h.writer.assert_called_once()
+    assert h.backup.read_bytes() == h.raw
+    captured = capsys.readouterr()
+    assert not captured.out and "Starting AeroTizen" in captured.err
+
+
+def test_apply_uses_owned_sdk_connection_if_http_launch_is_unavailable(launcher_startup, tmp_path):
+    h = launcher_startup
+    h.launch.return_value = (False, "HTTP API unavailable")
+    assert home_control.change(h.session, {}, "apply", state_dir=tmp_path)["success"]
+    h.launch.assert_called_once()
+    h.session.shell_bounded.assert_called_once_with(
+        f"0 was_execute {home.releases.APP_ID}", timeout=home_control.LAUNCH_TIMEOUT, max_output=8192
+    )
+
+
+def test_apply_service_timeout_never_writes_even_when_launch_was_accepted(launcher_startup, tmp_path):
+    h = launcher_startup
+    h.query.side_effect = lambda *args: h.offline
+    with pytest.raises(home.HomeError, match="did not become ready") as raised:
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    assert "aerotizen launch DclHome001.Home" in str(raised.value)
+    assert "No Home settings were changed" in str(raised.value)
+    assert h.now[0] == home_control.SERVICE_START_TIMEOUT
+    h.launch.assert_called_once()
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+def test_apply_launch_transport_failure_never_writes(launcher_startup, tmp_path):
+    h = launcher_startup
+    h.launch.return_value = (False, "connection refused")
+    h.session.shell_bounded.side_effect = SdbError("SDK launch failed")
+    with pytest.raises(home.HomeError, match="TV could not start AeroTizen"):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    assert h.query.call_count == 1
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+def test_apply_refuses_a_ready_response_that_arrives_after_startup_timeout(launcher_startup, tmp_path):
+    h = launcher_startup
+
+    def late_response(*args):
+        if h.query.call_count == 1:
+            return h.offline
+        h.now[0] = home_control.SERVICE_START_TIMEOUT + 1
+        return h.ready
+
+    h.query.side_effect = late_response
+    with pytest.raises(home.HomeError, match="did not become ready"):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_apply_refuses_invalid_backup_before_launcher_start(launcher_startup, tmp_path, missing):
+    h = launcher_startup
+    if missing:
+        h.backup.unlink()
+    else:
+        h.backup.write_text("{}")
+    with pytest.raises(home.HomeError):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    h.launch.assert_not_called()
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("after_start", [False, True])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("protocol", 2),
+        ("protocol", True),
+        ("app_id", "other.app"),
+        ("persistent", False),
+        ("mode", "blocked"),
+    ],
+)
+def test_apply_rejects_incompatible_service_before_writer(
+    launcher_startup, tmp_path, after_start, field, value
+):
+    h = launcher_startup
+    incompatible = copy.deepcopy(h.ready)
+    incompatible["watcher"]["control"][field] = value
+    h.query.side_effect = [h.offline, incompatible] if after_start else [incompatible]
+    with pytest.raises(home.HomeError, match="service is incompatible"):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    assert h.launch.call_count == int(after_start)
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("missing_control", [False, True])
+def test_apply_rejects_malformed_service_response(launcher_startup, tmp_path, missing_control):
+    h = launcher_startup
+    malformed = copy.deepcopy(h.ready)
+    if missing_control:
+        malformed["watcher"].pop("control")
+    else:
+        malformed["watcher"]["error"] = {"code": "http_error"}
+    h.query.side_effect = [h.offline, malformed]
+    with pytest.raises(home.HomeError, match="service is incompatible"):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("after_start", [False, True])
+@pytest.mark.parametrize(
+    "case", ["identity", "firmware", "incomplete", "uninstalled", "installation_unknown", "unverified_sdk"]
+)
+def test_apply_rechecks_preflight_before_and_after_launcher_start(
+    launcher_startup, tmp_path, after_start, case
+):
+    h = launcher_startup
+    invalid = copy.deepcopy(h.ready)
+    if case == "identity":
+        invalid["device"]["identity_sha256"] = "b" * 64
+    elif case == "firmware":
+        invalid["device"]["firmware_build"] = "different"
+    elif case == "incomplete":
+        invalid["complete"] = False
+    elif case == "unverified_sdk":
+        invalid["evidence"]["authenticated"] = False
+    else:
+        invalid["launcher"]["installed"] = False if case == "uninstalled" else None
+    h.query.side_effect = [h.offline, invalid] if after_start else [invalid]
+    with pytest.raises(home.HomeError):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    assert h.launch.call_count == int(after_start)
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("failure", [home.HomeError("SDK query failed"), KeyboardInterrupt()])
+def test_apply_query_failure_or_interrupt_never_writes(launcher_startup, tmp_path, failure):
+    h = launcher_startup
+    h.query.side_effect = [h.offline, failure]
+    with pytest.raises(type(failure)):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    h.writer.assert_not_called()
+    assert h.backup.read_bytes() == h.raw
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+def test_apply_refuses_a_backup_changed_during_launcher_start(launcher_startup, tmp_path):
+    h = launcher_startup
+
+    def launch(*args):
+        h.backup.write_bytes(h.raw + b"\n")
+        return True, "accepted"
+
+    h.launch.side_effect = launch
+    with pytest.raises(home.HomeError, match="backup changed during startup"):
+        home_control.change(h.session, {}, "apply", state_dir=tmp_path)
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("action", ["apply", "restore"])
+def test_ready_service_needs_no_launcher_start(launcher_startup, tmp_path, action):
+    h = launcher_startup
+    h.query.side_effect = [h.ready, h.final if action == "apply" else h.ready]
+    if action == "restore":
+        h.writer.side_effect = lambda *args: native_result("restore")
+    assert home_control.change(h.session, {}, action, state_dir=tmp_path)["success"]
+    h.launch.assert_not_called()
+    h.session.shell_bounded.assert_not_called()
+
+
+def test_restore_does_not_automatically_launch(launcher_startup, tmp_path):
+    h = launcher_startup
+    with pytest.raises(home.HomeError, match="service is unavailable"):
+        home_control.change(h.session, {}, "restore", state_dir=tmp_path)
+    h.launch.assert_not_called()
+    h.writer.assert_not_called()
+    assert not list(tmp_path.rglob("transactions/*.json"))
+
+
+@pytest.mark.parametrize("command", ["apply", "status", "backup"])
+def test_cli_startup_keeps_json_output_valid_and_read_only_commands_passive(
+    launcher_startup, monkeypatch, tmp_path, capsys, command
+):
+    h = launcher_startup
+    monkeypatch.setattr(cli, "require_sdb", lambda host: nullcontext(h.session))
+    monkeypatch.setattr(home, "device_info", lambda *args, **kwargs: {})
+    monkeypatch.setattr(cli, "STATE_DIR", tmp_path)
+    args = ["aerotizen", "--tv", h.session.host, "home", command, "--json"]
+    if command == "apply":
+        args.append("--yes")
+    monkeypatch.setattr("sys.argv", args)
+    cli.main()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    if command == "apply":
+        assert result["success"] and "Starting AeroTizen" in captured.err
+    else:
+        assert result["watcher"]["reachable"] is False and not captured.err
+        h.launch.assert_not_called()
+        h.writer.assert_not_called()

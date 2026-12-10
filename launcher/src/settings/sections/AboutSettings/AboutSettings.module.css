@@ -1,0 +1,88 @@
+.info {
+  padding-top: 20px;
+  font-size: 22px;
+  line-height: 1.4;
+}
+
+.paragraph {
+  margin: 0 0 12px;
+}
+
+.lead {
+  font-size: 24px;
+  font-weight: 500;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  grid-gap: 10px 32px;
+  margin: 20px 0;
+  padding: 20px 0;
+  border-top: 1px solid var(--settings-divider);
+  border-bottom: 1px solid var(--settings-divider);
+}
+
+.term,
+.community {
+  color: var(--settings-subtitle);
+}
+
+.definition {
+  margin: 0;
+}
+
+.update {
+  margin-top: 20px;
+  padding: 16px 20px;
+  border: 1px solid var(--settings-divider);
+  border-radius: 16px;
+  background: var(--surface-control);
+  overflow-wrap: break-word;
+}
+
+.updateTitle {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.releaseNotes {
+  margin-top: 12px;
+  font-size: 20px;
+  line-height: 1.3;
+}
+
+.notesTitle {
+  margin: 0 0 8px;
+  font-size: inherit;
+  font-weight: 500;
+}
+
+.list {
+  margin: 0;
+  padding-left: 24px;
+}
+
+.listItem {
+  & + & {
+    margin-top: 8px;
+  }
+}
+
+.command {
+  --settings-hint-margin: 16px 0 0;
+
+  > code {
+    display: block;
+    margin-top: 4px;
+    color: var(--settings-text);
+  }
+}
+
+.checkStatus {
+  --settings-hint-margin: 0;
+
+  text-align: end;
+}
