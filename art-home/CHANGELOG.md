@@ -5,6 +5,13 @@ Art Home (`art-home/`).
 
 ## Unreleased
 
+- **Built on AeroTizen launcher 3.5.1.** AeroTizen 3.x compiles its background service from TypeScript,
+  so `build.sh` now runs AeroTizen's own build (`npm ci` once at the repo root) and takes `service/`,
+  `config.xml` and `js/build-info.js` from `dist/launcher/` (or from `AEROTIZEN_DIST`). The service
+  brings upstream's Home-return fixes: it stays responsive when the TV API is slow and is not fooled by
+  apps that Samsung Home starts in the background. The launcher-side `homewatch.js` (from 2.5.0) now
+  lives in `vendor/`. **Rebuild and reinstall the TV package.**
+
 ## 0.3.0 — 2026-11-27
 
 Your own photos on the TV, several TVs on one server, and a switch to choose what each one shows.
