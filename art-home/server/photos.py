@@ -398,10 +398,20 @@ class Picker:
             run = self.run
             # at least one look at Google even if the choice window passed: picked items stay readable
             expires = max(float(saved.get("expires") or 0), time.time() + 120)
-            self.job = {"state": "waiting", "picked": 0, "saved": 0, "skipped": 0, "failed": 0,
-                        "session": sid, "picker_uri": saved.get("picker_uri"), "expires": expires}
+            self.job = {
+                "state": "waiting",
+                "picked": 0,
+                "saved": 0,
+                "skipped": 0,
+                "failed": 0,
+                "session": sid,
+                "picker_uri": saved.get("picker_uri"),
+                "expires": expires,
+            }
         log("resuming the pick that was running when the server stopped")
-        self.thread = threading.Thread(target=self._run, args=({"id": sid}, run), name="photos-pick", daemon=True)
+        self.thread = threading.Thread(
+            target=self._run, args=({"id": sid}, run), name="photos-pick", daemon=True
+        )
         self.thread.start()
         return self.status()
 

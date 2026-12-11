@@ -326,7 +326,7 @@ def photo_every(ph):
         return 0
 
 
-# ---------------------------------------------------------------- what a TV shows: the switch on the phone page
+# ------------------------------------------------------------- what a TV shows: the switch on the phone page
 # "photos" = only photos, "art" = only artworks; no choice = what the config says (the mix of `every`).
 # Kept in the data folder (writable), never in the config (read-only in Docker). A TV without photos
 # yet keeps showing artworks: the TV falls back on its own when the photo list is empty.
@@ -542,7 +542,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._file(photos.DATA / "photos", path[len("/photos/") :], "public, max-age=604800")
         elif path == "/api/photos":
             self._json(
-                {**photos.status(), "locale": cfg.get("locale", "en"), "display": display_state(cfg)}, cors=False
+                {**photos.status(), "locale": cfg.get("locale", "en"), "display": display_state(cfg)},
+                cors=False,
             )
         elif path.startswith("/demo/"):
             self._file(DEMO, path[len("/demo/") :], "no-store")

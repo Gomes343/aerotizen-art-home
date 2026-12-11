@@ -568,7 +568,8 @@ class HttpTest(TempDirs):
         r, body = self.request("POST", "/api/photos/display?tv=Living&mode=photos", {"X-Art-Home": "1"})
         self.assertEqual(r.status, 200)
         self.assertEqual(
-            [(t["key"], t["mode"]) for t in json.loads(body)["display"]], [("Living", "photos"), ("Bedroom", "auto")]
+            [(t["key"], t["mode"]) for t in json.loads(body)["display"]],
+            [("Living", "photos"), ("Bedroom", "auto")],
         )
         d = home()
         self.assertEqual((d["photos_every"], [p["id"] for p in d["photos"]]), (1, ["P1"]))

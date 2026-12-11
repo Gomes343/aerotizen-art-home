@@ -240,3 +240,35 @@ These cost us an evening each; they may save you one.
 - Cameras: [Frigate](https://frigate.video) and [go2rtc](https://github.com/AlexxIT/go2rtc).
 - Art Home code: MIT, like AeroTizen. Not affiliated with Samsung. Developer Mode and native Home
   changes are at your own risk; keep AeroTizen's backup folder.
+
+AeroTizen is the work of these contributors (the list follows the original repository):
+
+<!-- contributors:start -->
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/helalaou"><img src="https://github.com/helalaou.png?size=100" width="64" height="64" alt="helalaou"><br><sub>helalaou</sub></a></td>
+    <td align="center"><a href="https://github.com/metacurb"><img src="https://github.com/metacurb.png?size=100" width="64" height="64" alt="metacurb"><br><sub>metacurb</sub></a></td>
+    <td align="center"><a href="https://github.com/oflarcade"><img src="https://github.com/oflarcade.png?size=100" width="64" height="64" alt="oflarcade"><br><sub>oflarcade</sub></a></td>
+    <td align="center"><a href="https://github.com/motorgrid-ita"><img src="https://github.com/motorgrid-ita.png?size=100" width="64" height="64" alt="motorgrid-ita"><br><sub>motorgrid-ita</sub></a></td>
+    <td align="center"><a href="https://github.com/cvvspb"><img src="https://github.com/cvvspb.png?size=100" width="64" height="64" alt="cvvspb"><br><sub>cvvspb</sub></a></td>
+    <td align="center"><a href="https://github.com/tjmcleod8"><img src="https://github.com/tjmcleod8.png?size=100" width="64" height="64" alt="tjmcleod8"><br><sub>tjmcleod8</sub></a></td>
+    <td align="center"><a href="https://github.com/jamesmcnicholas"><img src="https://github.com/jamesmcnicholas.png?size=100" width="64" height="64" alt="jamesmcnicholas"><br><sub>jamesmcnicholas</sub></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/cheack"><img src="https://github.com/cheack.png?size=100" width="64" height="64" alt="cheack"><br><sub>cheack</sub></a></td>
+    <td align="center"><a href="https://github.com/gabriel1larocca"><img src="https://github.com/gabriel1larocca.png?size=100" width="64" height="64" alt="gabriel1larocca"><br><sub>gabriel1larocca</sub></a></td>
+    <td align="center"><a href="https://github.com/DdotCDotP2015"><img src="https://github.com/DdotCDotP2015.png?size=100" width="64" height="64" alt="DdotCDotP2015"><br><sub>DdotCDotP2015</sub></a></td>
+    <td align="center"><a href="https://github.com/DmzTheo"><img src="https://github.com/DmzTheo.png?size=100" width="64" height="64" alt="DmzTheo"><br><sub>DmzTheo</sub></a></td>
+    <td align="center"><a href="https://github.com/twomore"><img src="https://github.com/twomore.png?size=100" width="64" height="64" alt="twomore"><br><sub>twomore</sub></a></td>
+    <td align="center"><a href="https://github.com/dbdefault"><img src="https://github.com/dbdefault.png?size=100" width="64" height="64" alt="dbdefault"><br><sub>dbdefault</sub></a></td>
+    <td align="center"><a href="https://github.com/sambbaaer"><img src="https://github.com/sambbaaer.png?size=100" width="64" height="64" alt="sambbaaer"><br><sub>sambbaaer</sub></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/minecraft8472025"><img src="https://github.com/minecraft8472025.png?size=100" width="64" height="64" alt="minecraft8472025"><br><sub>minecraft8472025</sub></a></td>
+    <td align="center"><a href="https://github.com/NyiriOwner"><img src="https://github.com/NyiriOwner.png?size=100" width="64" height="64" alt="NyiriOwner"><br><sub>NyiriOwner</sub></a></td>
+    <td align="center"><a href="https://github.com/Estavaringo"><img src="https://github.com/Estavaringo.png?size=100" width="64" height="64" alt="Estavaringo"><br><sub>Estavaringo</sub></a></td>
+    <td align="center"><a href="https://github.com/sailingrotevista"><img src="https://github.com/sailingrotevista.png?size=100" width="64" height="64" alt="sailingrotevista"><br><sub>sailingrotevista</sub></a></td>
+    <td align="center"><a href="https://github.com/Gomes343"><img src="https://github.com/Gomes343.png?size=100" width="64" height="64" alt="Gomes343"><br><sub>Gomes343</sub></a></td>
+  </tr>
+</table>
+<!-- contributors:end -->

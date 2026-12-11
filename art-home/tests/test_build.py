@@ -1,10 +1,11 @@
 """build.sh against the current AeroTizen tree: the guard for merging upstream updates.
 
-The package takes AeroTizen's built service/ and config.xml unchanged (and keeps 2.5.0's homewatch.js in vendor/). If an
-upstream release moves, renames or re-identifies any of them, these tests fail before a TV gets a broken
-package. Art Home's package is assembled in a temporary copy, so art-home/dist/ (which a server may be
-serving) is never touched. AeroTizen's own build has fixed paths and writes ../dist/launcher,
-../dist/launcher-icons.json and node_modules/.vite-temp at the repository root (all gitignored, never served).
+The package takes AeroTizen's built service/ and config.xml unchanged (and keeps 2.5.0's homewatch.js in
+vendor/). If an upstream release moves, renames or re-identifies any of them, these tests fail before a TV
+gets a broken package. Art Home's package is assembled in a temporary copy, so art-home/dist/ (which a
+server may be serving) is never touched. AeroTizen's own build has fixed paths and writes ../dist/launcher,
+../dist/launcher-icons.json and node_modules/.vite-temp at the repository root (all gitignored, never
+served).
 """
 
 import json
@@ -78,9 +79,9 @@ class BuildTest(unittest.TestCase):
         svc = (self.package / "service" / "index.js").read_text()
         client = (self.package / "js" / "homewatch.js").read_text()
         for path in ("/home", "/leave", "/watch", "/apps", "/startup"):
-            self.assertIn("'" + path, client, path)       # what the client asks ...
-            self.assertIn('"' + path + '"', svc, path)    # ... the service still routes
-        self.assertIn("leaving = true", svc)              # useSamsungHome() needs {leaving: true}
+            self.assertIn("'" + path, client, path)  # what the client asks ...
+            self.assertIn('"' + path + '"', svc, path)  # ... the service still routes
+        self.assertIn("leaving = true", svc)  # useSamsungHome() needs {leaving: true}
         self.assertIn("47790", svc)
 
     def test_the_bridge_matches_the_service_id(self):

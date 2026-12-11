@@ -15,9 +15,8 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "server"))
 
 try:
-    from PIL import Image
-
     import curate_art
+    from PIL import Image
 except ImportError:  # Pillow is needed only to build the library, not to serve it
     curate_art = None
 
