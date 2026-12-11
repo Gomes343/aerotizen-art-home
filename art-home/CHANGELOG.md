@@ -11,6 +11,11 @@ Art Home (`art-home/`).
   brings upstream's Home-return fixes: it stays responsive when the TV API is slow and is not fooled by
   apps that Samsung Home starts in the background. The launcher-side `homewatch.js` (from 2.5.0) now
   lives in `vendor/`. **Rebuild and reinstall the TV package.**
+- That 2.5.0 client starts the service by AppControl only: upstream's Tizen 10 fix (`wrt:service`,
+  AeroTizen #193) lives in its 3.x client and is not in Art Home yet. A new build test checks that the
+  merged service still answers every route the vendored client asks for.
+- The tests: `test.sh` runs the launcher tests even when a Python test fails (it exits with the worse
+  result), and the build test's comments now say where AeroTizen's build writes.
 
 ## 0.3.0 — 2026-11-27
 

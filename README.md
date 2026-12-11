@@ -63,8 +63,11 @@ Paintings: Gustave Courbet and Claude Monet, Cleveland Museum of Art, CC0.*
   from the server's `config.json`; the TV re-reads it every 10 minutes.
 
 What stays **AeroTizen's, unchanged** in the package: `service/` (the background Home service on the
-TV, port 47790) and `js/homewatch.js` (its client), plus the native Home assignment done by the
-AeroTizen CLI.
+TV, port 47790, built from AeroTizen's TypeScript by `build.sh`), plus the native Home assignment done by
+the AeroTizen CLI. Its launcher-side client is AeroTizen 2.5.0's, kept in `art-home/vendor/homewatch.js`.
+That client starts the Home service by AppControl only. On **Tizen 10** TVs, upstream starts it through
+`wrt:service` instead (AeroTizen #193); Art Home does not do that yet, so Home may stay on Samsung's
+screen there.
 
 ## How it fits together
 
@@ -83,7 +86,9 @@ AeroTizen CLI.
 
 - A Samsung TV with Tizen (tested: 2024 QN85D Neo QLED, **Tizen 9.0**, armv7) in **Developer Mode**.
 - The **AeroTizen CLI** (≥ 2.5.0, which checks the TV runtime before touching Home) and a Samsung
-  signing certificate — see AeroTizen's README. Art Home ships AeroTizen launcher 2.5.0's Home service.
+  signing certificate — see AeroTizen's README. Art Home ships AeroTizen launcher 3.5.1's Home service.
+- To build the TV package: **Node.js 20.19+ or 22.12+ and npm** (`build.sh` runs `npm ci` once at the
+  repository root, then AeroTizen's own build).
 - An always-on machine on the same LAN for `server/server.py` (Python 3.10+, standard library only;
   `curate_art.py` needs Pillow).
 - Optional: Home Assistant (weather, turning the TV off), Frigate + go2rtc (cameras and pop-ups), a
@@ -181,12 +186,12 @@ your browser.
 ## Tests
 
 ```sh
-art-home/test.sh      # Python 3.10+ and Node 20+; no network, no TV, no npm install
+art-home/test.sh      # Python 3.10+ and Node 20.19+/22.12+; no network, no TV (`npm ci` once at the repo root)
 ```
 
 They cover the server (alert rules, the turn-off decision, weather cache, HTTP paths), the launcher
 running in a small fake TV (navigation, frame mode, failing images, pop-ups, cameras, energy saving,
-AeroTizen's `homewatch.js` on top of our bridge) and the package build against the AeroTizen tree in
+AeroTizen 2.5.0's `homewatch.js` on top of our bridge) and the package build against the AeroTizen tree in
 this repository — run them after merging an AeroTizen update. Changes are listed in
 [`art-home/CHANGELOG.md`](art-home/CHANGELOG.md).
 

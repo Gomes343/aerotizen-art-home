@@ -2,7 +2,9 @@
 
 The package takes AeroTizen's built service/ and config.xml unchanged (and keeps 2.5.0's homewatch.js in vendor/). If an
 upstream release moves, renames or re-identifies any of them, these tests fail before a TV gets a broken
-package. Builds in a temporary copy, so the real dist/ (which a server may be serving) is never touched.
+package. Art Home's package is assembled in a temporary copy, so art-home/dist/ (which a server may be
+serving) is never touched. AeroTizen's own build has fixed paths and writes ../dist/launcher,
+../dist/launcher-icons.json and node_modules/.vite-temp at the repository root (all gitignored, never served).
 """
 
 import json
@@ -23,7 +25,8 @@ class BuildTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = pathlib.Path(tempfile.mkdtemp())
-        # AeroTizen's own build (offline once node_modules exists) into a temporary folder, never ../dist
+        # AeroTizen's own build (offline once node_modules exists): it writes ../dist/launcher at the repo
+        # root (fixed paths); we copy it out and build Art Home's package in the temporary folder
         upstream = cls.tmp / "aerotizen-dist"
         built = subprocess.run(
             ["node", "tools/build-launcher.mjs"], cwd=REPO, capture_output=True, text=True, timeout=120
@@ -69,6 +72,16 @@ class BuildTest(unittest.TestCase):
         self.assertIn("<name>Art Home</name>", xml)
         self.assertTrue((self.package / re.search(r'<tizen:content src="([^"]+)"', xml)[1]).is_file())
         self.assertTrue((self.package / "LICENSE-AeroTizen.txt").is_file())
+
+    def test_the_service_still_answers_what_the_vendored_client_asks(self):
+        # vendor/homewatch.js is frozen at AeroTizen 2.5.0; the service comes from every merge.
+        svc = (self.package / "service" / "index.js").read_text()
+        client = (self.package / "js" / "homewatch.js").read_text()
+        for path in ("/home", "/leave", "/watch", "/apps", "/startup"):
+            self.assertIn("'" + path, client, path)       # what the client asks ...
+            self.assertIn('"' + path + '"', svc, path)    # ... the service still routes
+        self.assertIn("leaving = true", svc)              # useSamsungHome() needs {leaving: true}
+        self.assertIn("47790", svc)
 
     def test_the_bridge_matches_the_service_id(self):
         bridge = (self.package / "aero-bridge.js").read_text()
